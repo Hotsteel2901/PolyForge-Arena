@@ -44,7 +44,7 @@ function loadMqttLib() {
 
 // 轻量公网中继房间适配器：对外暴露与 VibeHub room 完全一致的接口
 // (peerId, isHost, hostId, send, onMessage, onPeer, announce, close, leave)
-class RelayRoomAdapter {
+export class RelayRoomAdapter {
   constructor(roomId, peerId, isHost, client, channel) {
     this.roomId = roomId;
     this.peerId = peerId;
@@ -56,10 +56,22 @@ class RelayRoomAdapter {
     this._peerHandlers = [];
     this.baseTopic = `polyforge/v1/${roomId}`;
 
-    const handleIncoming = (raw) => {
+    this.sequence=0;
+    const seen=new Map();
+    const handleIncoming = (raw,topic) => {
+      if(typeof raw==='string' && raw.length>65536) return;
       let env;
       try { env = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch { return; }
-      if (!env || env.from === this.peerId) return;
+      if (!env || typeof env.from!=='string' || env.from.length>64 || env.from===this.peerId) return;
+      if(topic && topic!==this.baseTopic+'/'+env.from) return;
+      if(!this.isHost && this.hostId && this.hostId!==env.from) return;
+      if(!this.isHost && env.kind==='msg' && !env.fromHost) return;
+      if(this.isHost && env.fromHost) return;
+      if(Number.isSafeInteger(env.seq)){
+        if(env.seq<=(seen.get(env.from)??-1))return;
+        if(seen.size>=128 && !seen.has(env.from))seen.delete(seen.keys().next().value);
+        seen.set(env.from,env.seq);
+      }
       if (env.to && env.to !== this.peerId) return;
       if (env.kind === 'host_hello' && !this.isHost) {
         this.hostId = env.from;
@@ -77,7 +89,7 @@ class RelayRoomAdapter {
 
     if (this.client) {
       this.client.subscribe(`${this.baseTopic}/+`, { qos: 0 });
-      this.client.on('message', (_t, payload) => handleIncoming(payload.toString()));
+      this.client.on('message', (topic, payload) => {if(payload.length<=65536)handleIncoming(payload.toString(),topic)});
     }
     if (this.channel) {
       this.channel.onmessage = (e) => handleIncoming(e.data);
@@ -88,6 +100,7 @@ class RelayRoomAdapter {
   }
 
   _pub(env) {
+    env.seq=++this.sequence;
     const str = JSON.stringify(env);
     if (this.client) {
       try { this.client.publish(`${this.baseTopic}/${this.peerId}`, str, { qos: 0 }); } catch { /* ignore */ }
@@ -154,9 +167,10 @@ export class Net {
   }
 
   // 公网中继回退（MQTT WSS + BroadcastChannel 同设备直连）
-  async joinViaRelay({ name, mode, team, roomId, mapId, bots, botSkill }) {
+  async joinViaRelay({ localOnly=false, name, mode, team, roomId, mapId, bots, botSkill }) {
     const explicit = !!roomId;
     const targetId = explicit ? String(roomId).trim().toUpperCase() : randRoomId();
+    if(!/^[A-Z0-9_-]{1,32}$/.test(targetId)) throw new Error('房间码仅支持 1–32 位英文、数字、横线或下划线');
     const peerId = `pf_${Math.random().toString(36).slice(2, 10)}`;
     let client = null;
     let channel = null;
@@ -165,7 +179,7 @@ export class Net {
       channel = new BroadcastChannel(`polyforge/v1/${targetId}`);
     } catch { /* ignore */ }
 
-    try {
+    if(!localOnly) try {
       const lib = await withTimeout(loadMqttLib(), 5000, 'mqtt cdn timeout');
       for (const url of RELAY_BROKERS) {
         try {
@@ -241,6 +255,7 @@ export class Net {
 
   async join({ name, mode, team, roomId, mapId, quick = true, bots, botSkill, relayMode }) {
     const rMode = relayMode || this.relayMode || 'auto';
+    if(rMode==='local')return this.joinViaRelay({localOnly:true,name,mode,team,roomId,mapId,bots,botSkill});
     if (rMode === 'relay') {
       return this.joinViaRelay({ name, mode, team, roomId, mapId, bots, botSkill });
     }
@@ -348,7 +363,7 @@ export class Net {
       room.onMessage((msg, fromPeerId) => {
         if (!msg || typeof msg !== 'object') return;
         if (this.isHost) this.host?.handleMessage(msg, fromPeerId);
-        else this.dispatch(msg);
+        else if(fromPeerId===this.hostPeerId) this.dispatch(msg);
       });
       room.onPeer((ev) => this.handlePeerEvent(ev));
 
@@ -467,6 +482,7 @@ export class Net {
       if (this.isHost && this.room) this.room.close?.().catch(() => {});
       this.room?.leave();
     } catch { /* ignore */ }
+    this.roomId=null;
     this.room = null;
     this.connected = false;
     this.isHost = false;

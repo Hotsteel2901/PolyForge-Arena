@@ -1,0 +1,32 @@
+models {
+  k9: 17,
+  vx9: 18,
+  arc17: 18,
+  warden: 18,
+  longshot: 19,
+  bruiser: 14,
+  fang: 8,
+  thunder: 8,
+  zclaw: 12,
+  cryo_gun: 15,
+  railgun: 17,
+  energy_rifle: 14,
+  plasma_shotgun: 15,
+  CT: 34,
+  T: 34,
+  zombie: 38,
+  hunter: 34,
+  king: 40,
+  servant: 38
+}
+maps {
+  vertex: 96,
+  containment: 100,
+  obsidian: 143,
+  foundry: 78,
+  hive: 119,
+  pit: 89,
+  citadel: 108,
+  sanctum: 98,
+  metro: 85
+}

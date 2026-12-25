@@ -40,6 +40,8 @@ export default {
     { id: 'A', pos: { x: -12, y: 0, z: -10 }, radius: 2.6, color: 0xffcc33 },
     { id: 'B', pos: { x: 12, y: 0, z: 10 }, radius: 2.6, color: 0xffcc33 },
   ],
+  ammoBoxes: [{pos:{x:-6,z:16},respawn:19},{pos:{x:6,z:-16},respawn:19}],
+  healthBoxes: [{pos:{x:-17,z:5},respawn:27},{pos:{x:17,z:-5},respawn:27}],
   colliders: [
     // 边界
     W(-30, -30, 30, -29, 5),

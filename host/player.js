@@ -1,7 +1,7 @@
 // 服务器玩家对象：创建、装备、生成、受伤、死亡。
 
 import { PHYS, TEAM, FINALE } from '../shared/constants.js';
-import { WeaponRuntime, BUILTIN_WEAPONS } from '../shared/weapons.js';
+import { WeaponRuntime, BUILTIN_WEAPONS, ZOMBIE_CLAW } from '../shared/weapons.js';
 import { applyArmor } from '../shared/math.js';
 import { PositionHistory } from './history.js';
 import { START_MONEY, MONEY_CAP, KILL_REWARD, ZOMBIE_KILL_REWARD, ZOMBIE_START_MONEY } from '../shared/economy.js';
@@ -85,8 +85,7 @@ export function giveLoadout(p, mode, team, weapons = null) {
   }
   if (p.isZombie) {
     // 4 爪击杀满血人类（100HP）：单爪伤害略低于人类满血，避免 2 爪秒杀过于惩罚
-    const claw = { ...BUILTIN_WEAPONS.fang, id: 'zclaw', name: '尸爪', range: 2.3, damage: 34, fireRate: 68, moveMult: 1 };
-    p.weapons.set(0, new WeaponRuntime(claw));
+    p.weapons.set(0, new WeaponRuntime(ZOMBIE_CLAW));
     p.activeSlot = 0;
     return;
   }
@@ -119,6 +118,16 @@ function room_gungameLadder(p) {
 export function spawnPlayer(room, p, team, spawn, opts = {}) {
   p.team = team;
   p.alive = true;
+  p.history.entries.length = 0;
+  p.input = {mv:[0,0,0,0],fire:0,j:0,r:0,u:0};
+  p.edge = {sw:-1,swd:0,j:0,r:0,skill:0};
+  p.wasFiring = false;
+  p.slowTicks = 0;
+  p.lastUseProgressAt = -1;
+  p.shotSound = null;
+  p.slam = null;
+  p.nextSlam = 0;
+  if(p.botBrain) p.botBrain.roundSeen = null;
   p.pos = { x: spawn.x, y: spawn.y ?? 0.05, z: spawn.z };
   p.vel = { x: 0, y: 0, z: 0 };
   p.yaw = spawn.yaw ?? 0;
@@ -170,15 +179,19 @@ export function spawnPlayer(room, p, team, spawn, opts = {}) {
 }
 
 export function damagePlayer(room, shooter, victim, amount, info = {}) {
-  if (!victim.alive) return null;
+  if (!victim.alive || !Number.isFinite(amount) || amount <= 0) return null;
   // 出生保护期内免疫伤害（子弹照样显示命中，但不掉血）
   if (victim.spawnProtectUntil && room.time < victim.spawnProtectUntil) return null;
   // 友伤拦截：同队伤害直接忽略（含手雷等范围伤害）。
   // 军备竞赛为自由混战，队伍只是用来分色，不能拦伤害；
   // 规则表 friendlyFire=true 时（Mod 可开）同队也吃伤害。
   if (shooter && shooter !== victim && shooter.team === victim.team
-      && room.mode !== 'gungame' && !room.rules?.friendlyFire) return null;
-  if (victim.isZombie) victim.slowTicks = PHYS.ZOMBIE_SLOW_TICKS;
+      && room.modeCfg.teamBased && !room.rules?.friendlyFire) return null;
+  if (victim.isZombie) victim.slowTicks = Math.max(victim.slowTicks||0,PHYS.ZOMBIE_SLOW_TICKS);
+  if(victim.slam && info.headshot) {
+    victim.slam=null;
+    room.broadcast({type:'slam_break'});
+  }
   // 变身倍率（琉璃猎人 / 尸王 / 尸仆 的伤害加成）× 全局规则倍率
   const mult = (shooter && shooter !== victim ? (shooter.damageMult ?? 1) : 1) * (room.rules?.damageMult ?? 1);
   const { damage, armor } = applyArmor(Math.round(amount * mult), victim.armor);
@@ -198,7 +211,9 @@ export function damagePlayer(room, shooter, victim, amount, info = {}) {
 }
 
 export function killPlayer(room, killer, victim, info = {}) {
+  if (!victim.alive) return;
   victim.alive = false;
+  if(victim.slam){victim.slam=null;room.broadcast({type:'slam_break'})}
   victim.deaths += 1;
   room.dropBomb(victim); // 携带者阵亡 → 炸弹掉落在死亡位置
   if (killer && killer !== victim) {
@@ -245,16 +260,24 @@ export function killPlayer(room, killer, victim, info = {}) {
   }
 
   // 团队死斗：计分 + 固定复活时间
+  if (['ffa','koth','sniper'].includes(room.mode)) {
+    victim.respawnAt = room.time + room.rules.respawnDelay;
+    if(killer && killer !== victim) {
+      if(room.mode === 'sniper') room.core.addKill(killer.team===TEAM.CT?'CT':'T');
+      if(room.mode === 'ffa' && killer.alive) killer.hp=Math.min(killer.maxHp,killer.hp+room.modeCfg.killHeal);
+    }
+    return;
+  }
   if (room.mode === 'tdm') {
     const key = killer && killer !== victim ? (killer.team === TEAM.CT ? 'CT' : 'T') : null;
-    victim.respawnAt = room.time + (room.modeCfg.respawnDelay ?? 3);
+    victim.respawnAt = room.time + (room.rules.respawnDelay ?? 3);
     if (key) room.core?.addKill(key);
     return;
   }
 
   // 军备竞赛：击杀者升级武器，最后一级（匕首）击杀直接夺冠
   if (room.mode === 'gungame') {
-    victim.respawnAt = room.time + (room.modeCfg.respawnDelay ?? 2);
+    victim.respawnAt = room.time + (room.rules.respawnDelay ?? 2);
     if (killer && killer !== victim) room.advanceGunGame(killer, victim);
     return;
   }

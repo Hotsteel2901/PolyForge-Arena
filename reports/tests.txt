@@ -1,0 +1,41 @@
+✔ vertex spawn and objective connectivity (16.847884ms)
+✔ containment spawn and objective connectivity (3.913329ms)
+✔ obsidian spawn and objective connectivity (6.579711ms)
+✔ foundry spawn and objective connectivity (5.254277ms)
+✔ hive spawn and objective connectivity (3.759458ms)
+✔ pit spawn and objective connectivity (2.89881ms)
+✔ citadel spawn and objective connectivity (5.126575ms)
+✔ sanctum spawn and objective connectivity (3.275815ms)
+✔ metro spawn and objective connectivity (30.309058ms)
+✔ tdm kills once and respawns (8.605884ms)
+✔ ffa kills once and respawns (6.650837ms)
+✔ gungame kills once and respawns (4.816551ms)
+✔ sniper kills once and respawns (3.88716ms)
+✔ koth kills once and respawns (3.05259ms)
+✔ team balancing does not count the player being assigned (3.191498ms)
+✔ hill ignores other floors and freezes under contest (1.60284ms)
+✔ FFA timeout retains individual identity (0.56113ms)
+✔ planted bomb survives elimination and can be defused (0.798376ms)
+✔ refund of overwritten purchase cannot resurrect a free rifle (0.505767ms)
+✔ spawn clears old lag compensation, slow and input state (0.250024ms)
+✔ melee blocked by solid wall (1.530552ms)
+✔ zombie boost, scoreboard and king counterplay (1.196311ms)
+✔ all finite magazines conserve ammo and honor reload duration (0.509543ms)
+✔ host rejects old sequences and releases held buttons after packet loss (4.72534ms)
+✔ dual delivery, replay and unexpected sender filtered (3.595232ms)
+✔ vampire mod hooks death once, registry collisions fail (1.733825ms)
+✔ server and viewmodel share zombie melee definition (2.260875ms)
+✔ a short fire tap survives release before tick (6.088476ms)
+✔ cancelled reload cannot transfer rounds in the background (0.302784ms)
+✔ stopping before asynchronous startup prevents an orphan timer (0.228252ms)
+✔ defusal rewards CT on win (0.241952ms)
+✔ defusal rewards T on win (2.710222ms)
+✔ local module graph, Mod paths and static entry assets (10.895694ms)
+ℹ tests 33
+ℹ suites 0
+ℹ pass 33
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 729.13741

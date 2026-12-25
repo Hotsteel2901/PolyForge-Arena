@@ -1,0 +1,7 @@
+{"seed":17,"mode":"defusal","mapId":"metro","bots":8,"seconds":27,"winner":"T","reason":"elimination","kills":5,"ms95":0.728,"ms99":1.73}
+{"seed":17,"mode":"zombie","mapId":"vertex","bots":8,"seconds":285,"winner":"HUMAN","reason":"zombies_eliminated","kills":23,"ms95":0.201,"ms99":0.474}
+{"seed":17,"mode":"tdm","mapId":"containment","bots":8,"seconds":128,"winner":"T","reason":"score","kills":111,"ms95":0.223,"ms99":0.474}
+{"seed":17,"mode":"gungame","mapId":"obsidian","bots":8,"seconds":600,"winner":"Bot-Alpha","reason":"timeout","kills":48,"ms95":0.241,"ms99":0.655}
+{"seed":17,"mode":"ffa","mapId":"foundry","bots":8,"seconds":480,"winner":"DRAW","reason":"timeout","kills":5,"ms95":0.081,"ms99":0.153}
+{"seed":17,"mode":"sniper","mapId":"hive","bots":8,"seconds":420,"winner":"DRAW","reason":"timeout","kills":0,"ms95":0.089,"ms99":0.215}
+{"seed":17,"mode":"koth","mapId":"pit","bots":8,"seconds":64,"winner":"CT","reason":"score","kills":4,"ms95":0.074,"ms99":0.162}

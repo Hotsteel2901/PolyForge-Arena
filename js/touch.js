@@ -371,5 +371,19 @@ export function setupTouch(input, onLook, opts = {}) {
     grenadeBtn.classList.toggle('disabled', !on);
     grenadeBtn.style.pointerEvents = on ? '' : 'none';
   };
+  const resetTouch=()=>{
+    joyId=lookId=null;
+    idleJoy();
+    for(const btn of ui.querySelectorAll('.touch-btn')) btn.dispatchEvent(new Event('touchcancel'));
+    ui.setAds(false);
+    ui.setCrouch(false);
+  };
+  window.addEventListener('blur',resetTouch);
+  ui.dispose=()=>{
+    window.removeEventListener('orientationchange',updateRotateHint);
+    window.removeEventListener('resize',updateRotateHint);
+    window.removeEventListener('blur',resetTouch);
+    ui.remove();
+  };
   return ui;
 }

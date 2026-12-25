@@ -1,0 +1,5 @@
+[ 'koth', 8, 1, false, true ]
+respawn confirmed
+T 方获胜
+F boost confirmed
+[]

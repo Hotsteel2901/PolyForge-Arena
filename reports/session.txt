@@ -1,0 +1,78 @@
+[
+  { isHost: true, roomId: 'KZZMKG', transport: 'local' },
+  {
+    inGame: true,
+    selfId: 'hmy2agj5f8120',
+    connected: true,
+    mode: 'sniper',
+    netHost: true
+  },
+  'longshot',
+  [
+    'vx9',
+    'arc17',
+    'warden',
+    'longshot',
+    'bruiser',
+    'energy_rifle',
+    'cryo_gun',
+    'railgun',
+    'plasma_shotgun',
+    'armor',
+    'grenade'
+  ]
+]
+[
+  { isHost: false, roomId: 'KZZMKG', transport: 'local' },
+  {
+    inGame: true,
+    selfId: 'hmy2aglxt4002',
+    connected: true,
+    mode: 'sniper',
+    netHost: false
+  },
+  'longshot',
+  [
+    'vx9',
+    'arc17',
+    'warden',
+    'longshot',
+    'bruiser',
+    'energy_rifle',
+    'cryo_gun',
+    'railgun',
+    'plasma_shotgun',
+    'armor',
+    'grenade'
+  ]
+]
+[
+  {
+    ready: true,
+    fire: 0,
+    jump: 1,
+    ads: 1,
+    use: 0,
+    reload: 0,
+    joy: 1,
+    joyMoves: 2,
+    joyDX: 0,
+    joyDY: -78,
+    look: 1,
+    lookMoves: 1,
+    lookDX: 26,
+    lookDY: -20,
+    switch: 0,
+    grenade: 0,
+    crouch: 0,
+    shop: 0,
+    score: 0,
+    chat: 0,
+    skill: 0,
+    fullscreen: 0,
+    sprint: 1
+  },
+  [ 0, 0, 0, 0 ],
+  false
+]
+[]

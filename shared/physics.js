@@ -26,7 +26,9 @@ export function movePlayer(p, input, dt, colliders, opts = {}) {
     wz = (wz / wl) * speed;
   }
 
-  const accel = Math.min(1, dt * (p.isZombie ? 14 : 11));
+  const response = p.grounded ? (wl ? (p.isZombie ? 17 : 14) : 22)
+    : (wl ? (opts.gravity < 1 ? 7 : 4.8) : .75);
+  const accel = -Math.expm1(-dt * response);
   p.vel.x += (wx - p.vel.x) * accel;
   p.vel.z += (wz - p.vel.z) * accel;
 

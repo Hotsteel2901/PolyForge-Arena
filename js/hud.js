@@ -120,7 +120,7 @@ export class Hud {
     } else if (mode === 'zombie') {
       this.r.scoreCt.textContent = '人类 0';
       this.r.scoreT.textContent = '僵尸 0';
-    } else if (mode === 'tdm') {
+    } else if (['tdm','sniper','koth'].includes(mode)) {
       this.r.scoreCt.textContent = 'CT 0';
       this.r.scoreT.textContent = 'T 0';
     } else {
@@ -130,7 +130,7 @@ export class Hud {
     }
     // 军备竞赛只有一把武器，四格武器槽没有意义
     this.r.slots.classList.toggle('hidden', mode === 'gungame');
-    this.r.grenadeCount.classList.toggle('hidden', mode === 'gungame');
+    this.r.grenadeCount.classList.toggle('hidden', mode === 'gungame' || mode === 'sniper');
   }
 
   // 一局结束/重进时清空临时 UI，避免上一局的击杀播报、伤害数字残留
@@ -214,7 +214,7 @@ export class Hud {
   }
 
   setSelf(entry, round, alive) {
-    const hpPct = Math.max(0, Math.min(100, entry.h));
+    const hpPct = Math.max(0, Math.min(100, 100*entry.h/(entry.mx||100)));
     this.r.hpBar.style.width = `${hpPct}%`;
     this.r.hpLabel.textContent = entry.h;
     const armorPct = Math.max(0, Math.min(100, entry.a));
@@ -227,14 +227,15 @@ export class Hud {
     this.r.ammoRes.textContent = inf ? '' : entry.rs;
     this.r.grenadeCount.textContent = `雷 ×${entry.g ?? 0}`;
     this.r.money.textContent = `💰 ${entry.mo ?? 0}`;
+    this.selfKills = entry.k;
     this.team = entry.t;
     this.bombCarrier = !!entry.bc;
-    if (this.mode === 'defusal' || this.mode === 'tdm') {
+    if (['defusal','tdm','koth','sniper'].includes(this.mode)) {
       this.r.teamLabel.textContent = entry.t === 1 ? 'CT（蓝）' : 'T（橙）';
       this.r.teamLabel.style.color = entry.t === 1 ? '#7fd0ff' : '#ffab5e';
     } else if (this.mode === 'zombie') {
-      this.r.teamLabel.textContent = entry.z ? '僵尸' : '人类';
-      this.r.teamLabel.style.color = entry.z ? '#ff9b8a' : '#7fd0ff';
+      this.r.teamLabel.textContent = entry.zb ? '僵尸' : '人类';
+      this.r.teamLabel.style.color = entry.zb ? '#ff9b8a' : '#7fd0ff';
     } else {
       // 军备竞赛：没有阵营，显示"自由混战"
       this.r.teamLabel.textContent = '自由混战';
@@ -299,6 +300,7 @@ export class Hud {
     }
     this.slotEls.forEach((el, i) => {
       el.classList.toggle('on', i === activeSlot);
+      el.classList.toggle('hidden', this.mode==='sniper' && (i===1 || i===3));
       el.classList.toggle('off', zombie && i !== 0);
     });
   }
@@ -307,12 +309,15 @@ export class Hud {
     if (!round) return;
     this.r.roundLabel.textContent = `第 ${round.rn} 回合`;
     const scores = round.sc || {};
-    if (this.mode === 'defusal' || this.mode === 'tdm') {
+    if (['defusal','tdm','koth','sniper'].includes(this.mode)) {
       this.r.scoreCt.textContent = `CT ${scores.CT ?? 0}`;
       this.r.scoreT.textContent = `T ${scores.T ?? 0}`;
     } else if (this.mode === 'zombie') {
       this.r.scoreCt.textContent = `人类 ${scores.HUMAN ?? 0}`;
       this.r.scoreT.textContent = `僵尸 ${scores.ZOMBIE ?? 0}`;
+    } else if(this.mode==='ffa'){
+      this.r.scoreCt.textContent='击杀 '+(this.selfKills||0);
+      this.r.scoreT.textContent='目标 '+this.scoreLimit;
     } else {
       const total = (this.ladder && this.ladder.length) || 7;
       this.r.scoreCt.textContent = `等级 ${this.selfLevel + 1}/${total}`;
@@ -336,8 +341,12 @@ export class Hud {
 
   updateObjective(round) {
     const z = this.r;
+    if (round?.st === 'ended' && round.ph !== 'buy') {
+      z.objective.textContent = '';
+      return;
+    }
     if (this.mode === 'defusal') {
-      if (!round || round.st === 'ended') {
+      if (!round) {
         z.objective.textContent = '';
       } else if (round.ph === 'buy') {
         z.objective.textContent = `购买阶段：按 B 打开购买菜单（剩余 ${round.bu}s）`;
@@ -355,15 +364,23 @@ export class Hud {
         z.objective.textContent = '夺取炸弹并前往安放点（E）';
       }
     } else if (this.mode === 'zombie') {
-      if (!round || round.st === 'ended') {
+      if (!round) {
         z.objective.textContent = '';
       } else if (this.team === 2) {
         z.objective.textContent = '感染所有人类！';
       } else {
         z.objective.textContent = '在时限内存活！弹药箱 / 回血箱可补给（E）';
       }
+    } else if(this.mode==='koth'){
+      const cap=round?.cap||0;
+      z.objective.textContent=round?.contested?'H   双方争夺中':!cap?'进入 H 点占领':
+        'H   '+(cap>0?'CT':'T')+'   '+(Math.abs(cap)===3?'控制中  +2 / 秒':Math.abs(cap)+' / 3');
+    } else if(this.mode==='ffa'){
+      z.objective.textContent='自由混战   ·   击杀回复 25 HP   ·   先到 '+this.scoreLimit+' 杀';
+    } else if(this.mode==='sniper'){
+      z.objective.textContent='低重力   ·   Longshot   ·   先到 '+this.scoreLimit+' 杀';
     } else if (this.mode === 'tdm') {
-      if (!round || round.st === 'ended') {
+      if (!round) {
         z.objective.textContent = '';
       } else {
         const sc = round.sc || {};
@@ -371,7 +388,7 @@ export class Hud {
         z.objective.textContent = `团队死斗：先到 ${limit} 杀 · 当前 CT ${sc.CT || 0} : ${sc.T || 0} T`;
       }
     } else if (this.mode === 'gungame') {
-      if (!round || round.st === 'ended') {
+      if (!round) {
         z.objective.textContent = '';
       } else {
         const total = (this.ladder && this.ladder.length) || 7;
@@ -406,13 +423,13 @@ export class Hud {
     setTimeout(() => div.remove(), 5200);
   }
 
-  banner(title, sub, win = null) {
+  banner(title, sub, win = null, duration = 1600) {
     this.r.bannerTitle.textContent = title;
     this.r.bannerSub.textContent = sub || '';
     this.r.bannerTitle.style.color = win === true ? '#9fe6b6' : win === false ? '#ff9b8a' : '#ffffff';
     this.r.banner.classList.add('show');
     clearTimeout(this.bannerTimer);
-    this.bannerTimer = setTimeout(() => this.r.banner.classList.remove('show'), 1600);
+    this.bannerTimer = setTimeout(() => this.r.banner.classList.remove('show'), duration);
   }
 
   // 移动端震动反馈：命中/受击/击杀各给一个不同长度

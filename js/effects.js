@@ -14,10 +14,25 @@ export class Effects {
     this.scene.add(this.muzzleLight);
   }
 
+  release(item){
+    const mesh=item.mesh;
+    item.onDone?.(item);
+    mesh.removeFromParent();
+    if(mesh.geometry!==this._decalGeo && !mesh.isSprite) mesh.geometry?.dispose();
+    if(mesh.material!==this._decalMat) mesh.material?.dispose();
+  }
+
+  clear(){
+    clearTimeout(this.muzzleTimer);
+    this.muzzleLight.intensity=0;
+    for(const item of this.items) this.release(item);
+    this.items.length=0;
+  }
+
   _add(mesh, life, opts = {}) {
-    if (this.items.length >= this.maxItems) {
+    while (this.items.length >= this.maxItems) {
       const old = this.items.shift();
-      this.scene.remove(old.mesh);
+      this.release(old);
     }
     const item = {
       mesh,
@@ -40,8 +55,7 @@ export class Effects {
       const it = this.items[i];
       it.life -= dt;
       if (it.life <= 0) {
-        if (it.onDone) it.onDone(it);
-        this.scene.remove(it.mesh);
+        this.release(it);
         this.items.splice(i, 1);
         continue;
       }

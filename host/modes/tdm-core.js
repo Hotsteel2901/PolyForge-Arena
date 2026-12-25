@@ -1,7 +1,8 @@
 // 团队死斗状态机：计分、时间到 / 达标结束。纯数据，不碰玩家对象。
 
 export class TdmRound {
-  constructor({ scoreLimit = 60, duration = 420, onEvent = () => {} } = {}) {
+  constructor({ personal = false, scoreLimit = 60, duration = 420, onEvent = () => {} } = {}) {
+    this.personal=personal;
     this.scoreLimit = scoreLimit;
     this.duration = duration;
     this.onEvent = onEvent;
@@ -24,7 +25,7 @@ export class TdmRound {
   update(dt) {
     if (this.state !== 'live') return null;
     this.timeLeft -= dt;
-    if (this.timeLeft <= 0) {
+    if (!this.personal && this.timeLeft <= 0) {
       const { CT, T } = this.scores;
       if (CT === T) this.end('DRAW', 'timeout');
       else this.end(CT > T ? 'CT' : 'T', 'timeout');
@@ -42,11 +43,12 @@ export class TdmRound {
     return this.scores;
   }
 
-  end(winner, reason) {
+  end(winner, reason, player) {
     if (this.state === 'ended') return;
     this.state = 'ended';
     this.winner = winner;
+    this.winnerName=player?.name;
     this.reason = reason;
-    this.onEvent({ type: 'round_end', winner, reason, scores: { ...this.scores } });
+    this.onEvent({ type: 'round_end', winnerId:player?.id,winnerName:player?.name, winner, reason, scores: { ...this.scores } });
   }
 }

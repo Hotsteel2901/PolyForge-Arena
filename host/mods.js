@@ -13,6 +13,7 @@ export function createModContext(room, meta) {
       room.log(`[mod:${meta.id}]`, ...args);
     },
     registerWeapon(def) {
+      if(room.weapons.has(def?.id)) throw new Error('Weapon already registered '+def.id);
       if (def?.id) room.weapons.set(def.id, def);
     },
     registerMap(def) {
@@ -85,7 +86,7 @@ export async function loadServerMods(room, dir = '../mods') {
     if (!enabled && !forceAll) continue;
     const id = meta.id;
     try {
-      const mod = (await import(`${dir}/server/${id}/mod.js?v=${Date.now()}-${id}`)).default;
+      const mod = (await import(`${dir}/server/${id}/mod.js`)).default;
       if (!mod || typeof mod.init !== 'function') {
         throw new Error(`mod ${id}: missing init()`);
       }

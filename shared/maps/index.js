@@ -1,3 +1,4 @@
+import { connectObjectives } from './routes.js';
 import vertex from './vertex.js';
 import containment from './containment.js';
 import obsidian from './obsidian.js';
@@ -25,6 +26,7 @@ function normalize(map) {
     map.navSource = ok ? 'auto' : 'manual';
   }
   map.nav = navCache.get(map.id);
+  connectObjectives(map);
   return map;
 }
 

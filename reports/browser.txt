@@ -1,0 +1,37 @@
+[
+  {
+    inGame: true,
+    selfId: 'hmy2aleax3310',
+    connected: true,
+    mode: 'tdm',
+    netHost: true
+  },
+  'arc17',
+  { y: 0, alive: true }
+]
+[ { arc17: 4 }, { y: 0, alive: true } ]
+sidearm confirmed
+frame ms [
+  2.3999999999068677,
+  559.8000000000466,
+  567,
+  575.3000000000466,
+  511.39999999990687,
+  582.1999999999534,
+  583.1999999999534,
+  544.4000000001397,
+  599.5,
+  686.0999999998603,
+  564,
+  736.2000000001863
+]
+vertex 9
+containment 9
+obsidian 9
+foundry 9
+hive 9
+citadel 9
+sanctum 9
+metro 9
+pit 9
+[]

@@ -7,6 +7,7 @@ export class Input {
     this.yaw = 0;
     this.pitch = 0;
     this.fire = false;
+    this.quickThrow = false;
     this.ads = false;
     this.reloadQueued = false;
     this.switchQueued = -1;
@@ -38,6 +39,7 @@ export class Input {
     this.mvMag = 0;          // 触控摇杆推程（0..1），用于自动疾跑
     this.sprintTouch = false; // 触控端疾跑（摇杆推满朝前触发）
     this.bound = {
+      blur:()=>this.reset(),
       keydown: (e) => this.keydown(e),
       keyup: (e) => {
         this.keys.delete(e.code);
@@ -51,7 +53,17 @@ export class Input {
     };
   }
 
+  reset(){
+    this.keys.clear();
+    this.clearEdges();
+    this.mvTouch=null;
+    this.fire=this.ads=this.useHeld=this.crouchHeld=this.scoreboard=false;
+    this.sprintToggle=this.sprintTouch=false;
+    this.mvMag=0;
+  }
+
   attach() {
+    window.addEventListener('blur', this.bound.blur);
     window.addEventListener('keydown', this.bound.keydown);
     window.addEventListener('keyup', this.bound.keyup);
     document.addEventListener('mousemove', this.bound.mousemove);
@@ -62,6 +74,7 @@ export class Input {
   }
 
   detach() {
+    window.removeEventListener('blur', this.bound.blur);
     window.removeEventListener('keydown', this.bound.keydown);
     window.removeEventListener('keyup', this.bound.keyup);
     document.removeEventListener('mousemove', this.bound.mousemove);
@@ -99,7 +112,7 @@ export class Input {
     if (e.code === 'KeyF') this.skillQueued = true; // 丧尸加速技能
     if (e.code === 'KeyE') this.useQueued = true;
     // Q：快速切回上一把武器
-    if (e.code === 'KeyQ') {
+    if (e.code === 'KeyQ' && !e.repeat) {
       if (this.onQuickSwap) this.onQuickSwap();
     }
     // 疾跑切换模式：Shift 按下即翻转状态
@@ -170,7 +183,7 @@ export class Input {
       c: (this.keys.has('ControlLeft') || this.keys.has('KeyC') || this.crouchHeld) ? 1 : 0,
       yaw: this.yaw,
       pitch: this.pitch,
-      fire: this.fire ? 1 : 0,
+      fire: this.fire || this.quickThrow ? 1 : 0,
       ads: this.ads ? 1 : 0,
       r: this.reloadQueued ? 1 : 0,
       sw: this.switchQueued >= 0 ? this.switchQueued : -1,
@@ -183,6 +196,7 @@ export class Input {
 
   // 输入帧真正发送成功后才清空边沿队列（避免按键落在发送节流帧之间被吞掉）
   clearEdges() {
+    this.quickThrow=false;
     this.reloadQueued = false;
     this.switchQueued = -1;
     this.swdQueued = 0;

@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+  <link rel="icon" href="./cover.webp">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#0d1a12">
@@ -82,9 +83,10 @@
     </div>
 
     <div id="menu">
+      <aside id="briefing"><div id="location"></div><canvas id="plan" width="480" height="480" aria-label="地图俯视图与出生位置"></canvas><p id="mission"></p></aside>
       <div class="menu-inner">
         <div class="logo">POLYFORGE <span>ARENA</span></div>
-        <div class="tagline">网页原生 · P2P 联机 · 支持 Mod</div>
+        <div class="tagline">REFORGED   /   竞技场部署</div>
         <div id="auth-row">
           <span id="auth-status">正在连接 VibeHub…</span>
           <button id="login-btn" class="btn mini hidden">登录</button>
@@ -118,6 +120,7 @@
         <div class="menu-row">
           <label>Bot 数量</label>
           <select id="bot-select">
+            <option value="0">0 个（自由训练）</option>
             <option value="3">3 个（轻松练枪）</option>
             <option value="5">5 个</option>
             <option value="8" selected>8 个（默认）</option>
@@ -136,9 +139,9 @@
           <label>地图</label>
           <select id="map-select">
             <option value="auto" selected>按模式推荐地图</option>
-            <option value="citadel">Citadel 赛博要塞（新）</option>
-            <option value="sanctum">Sanctum 雪原圣殿（新）</option>
-            <option value="metro">Metro 地下铁枢纽（新）</option>
+            <option value="citadel">Citadel 赛博要塞</option>
+            <option value="sanctum">Sanctum 雪原圣殿</option>
+            <option value="metro">Metro 地下铁枢纽</option>
             <option value="vertex">Vertex 拆弹基地</option>
             <option value="foundry">Foundry 钢铁铸造厂</option>
             <option value="obsidian">Obsidian 黑曜石要塞</option>
@@ -152,7 +155,8 @@
           <select id="relay-select">
             <option value="auto" selected>自动（优先 VibeHub + 公网中继回退）</option>
             <option value="vibehub">仅 VibeHub P2P</option>
-            <option value="relay">直连公网中继（免登录 / 同屏）</option>
+            <option value="relay">公网中继（免登录）</option>
+            <option value="local">仅同设备 · 浏览器多标签</option>
           </select>
         </div>
         <div class="menu-row">
@@ -172,7 +176,7 @@
             <p><b>生化</b>：人类撑到时间结束，或清空丧尸；被咬到即感染，8 秒后以丧尸重生。最后 60 秒进入「琉璃决战」，全员强化且不再复活。</p>
             <p><b>团队死斗</b>：满配复活，先到 60 杀的一方获胜，阵亡 3 秒后重生（无需买枪）。</p>
             <p><b>军备竞赛</b>：自由混战，每击杀一次升级武器（手枪→冲锋枪→步枪→霰弹→机枪→狙击→匕首），用匕首完成最后一次击杀即夺冠。</p>
-            <p><b>快捷键</b>：Q 快速切回上一把武器；B 商店（仅拆弹/生化）；设置里可切「按住/切换」开镜与疾跑。</p>
+            <p><b>快捷键</b>：按住 V 检视武器；Q 快速切回上一把武器；B 商店（仅拆弹/生化）；设置里可切「按住/切换」开镜与疾跑。</p>
           </div>
         </details>
         <div class="footer">程序化建模 · 零外部美术资产 · 房主权威 · VibeHub P2P 联机</div>
@@ -190,7 +194,7 @@
         <label>阴影 <select id="set-shadow"><option value="1">开</option><option value="0">关</option></select></label>
         <label>画质 <select id="set-quality"><option value="ultra">极致</option><option value="high">高</option><option value="medium">中</option><option value="low">低</option></select></label>
         <label>色彩风格 <select id="set-colorstyle"><option value="classic">原版战术</option><option value="cyber">赛博高对比</option><option value="cinema">电影冷峻</option><option value="warm">暖阳胶片</option></select></label>
-        <label>显示 FPS <select id="set-fps"><option value="1">开</option><option value="0">关</option></select></label>
+        <label>性能监视 <select id="set-fps"><option value="1">开</option><option value="0">关</option></select></label>
         <label>准星颜色 <input type="color" id="set-crosshair" value="#dcffe6"></label>
         <label>开镜方式 <select id="set-ads"><option value="hold">按住</option><option value="toggle">切换</option></select></label>
         <label>疾跑方式 <select id="set-sprint"><option value="hold">按住</option><option value="toggle">切换</option></select></label>
@@ -208,7 +212,7 @@
     <div id="toast" class="hidden"></div>
   </div>
   <!-- VibeHub SDK：必须用绝对地址（游戏页面在 vibeapps 域，相对路径会 404） -->
-  <script src="https://vibe.lumigrav.space/sdk/v3/vibehub.js"></script>
+  <script src="./vendor/vibehub.js"></script>
   <script type="module" src="./js/main.js"></script>
 </body>
 </html>

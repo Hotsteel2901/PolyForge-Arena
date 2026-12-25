@@ -1,3 +1,5 @@
+import {bindBriefing} from './briefing.js';
+import { cycleAction } from './fabrication.js';
 // 主循环（VibeHub 版）：登录、加入房间、本地预测、插值渲染、事件接线、菜单/设置。
 // 同步模型：state-sync（房主权威）。房主本 tab 跑 30Hz 权威模拟并广播 20Hz 快照，
 // 所有客户端（含房主本人）走同一套状态/事件消息渲染。
@@ -14,7 +16,7 @@ import { Hud } from './hud.js';
 import { Sfx } from './audio.js';
 import { DnB } from './music.js';
 import { setupTouch } from './touch.js';
-import { loadClientMods, dispatchMods } from './mods.js';
+import { loadClientMods, dispatchMods, unloadMods } from './mods.js';
 import { CONFIG, resolveWork, VIBE_WORK_PLACEHOLDER } from './config.js';
 import { MAPS } from '../shared/maps/index.js';
 import { MODE_LABEL, PHYS, ZOMBIE_BOOST_SPEED } from '../shared/constants.js';
@@ -30,6 +32,7 @@ const renderer = new Renderer(canvas);
 const effects = new Effects(renderer.scene, renderer.camera);
 const hud = new Hud();
 hud.init();
+bindBriefing();
 hud.bindChat();
 const sfx = new Sfx();
 const music = new DnB(sfx);
@@ -37,6 +40,7 @@ const net = new Net();
 const input = new Input(canvas);
 input.attach();
 input.onSwitch = (slot) => applyLocalSwitch(slot);
+input.onQuickSwap=quickSwap;
 input.onWheel = (dir) => localCycleWeapon(dir);
 
 // touchSens：触控视角专用倍率。与鼠标共用 sens 数值但量纲不同，
@@ -137,12 +141,14 @@ function applySettings() {
   input.adsMode = settings.adsMode || 'hold';
   input.sprintMode = settings.sprintMode || 'hold';
   sfx.setVolume(settings.vol);
+  effects.maxItems=({low:80,medium:180,high:320,ultra:420})[settings.quality]||320;
   renderer.applySettings({ shadow: settings.shadow, quality: settings.quality, colorStyle: settings.colorStyle || 'classic' });
   document.body.classList.toggle('touch-lefthand', !!settings.leftHand);
   document.documentElement.style.setProperty('--btn-opacity', String(settings.btnOpacity ?? 0.9));
   hud.setCrosshairColor(settings.crosshair || '#dcffe6');
   hud.haptics = !!settings.haptics;
   document.documentElement.style.setProperty('--btn-scale', String(settings.btnScale ?? 1));
+  if(state.mapGroup) renderer.configureMap(state.mapGroup);
   const fpsEl = $('fps');
   if (fpsEl) fpsEl.classList.toggle('hidden', !settings.fps);
 }
@@ -196,7 +202,7 @@ function bindSettingsUI() {
   // 军备竞赛是自由混战：隐藏阵营选择，避免给了选项却无效
   $('mode-select').onchange = (e) => {
     const teamRow = $('team-select').closest('.menu-row');
-    if (teamRow) teamRow.classList.toggle('hidden', e.target.value === 'gungame');
+    if (teamRow) teamRow.classList.toggle('hidden', !modeCfg(e.target.value).teamBased);
   };
   $('settings-btn').onclick = () => {
     $('menu').classList.add('hidden');
@@ -231,7 +237,7 @@ function renderAuth(user) {
   const onVibeApps = /(^|\.)vibeapps\.lumigrav\.space$/.test(location.hostname);
   $('auth-status').textContent = logged
     ? `已登录：${user.name || user.id}`
-    : (onVibeApps ? '未登录（请先登录后再进入对局）' : '本地环境无法登录/联机，请打开已部署地址');
+    : (onVibeApps ? '未登录（请先登录后再进入对局）' : '可使用中继、同设备频道或离线练习');
   if (logged && user.name) $('name-input').value = user.name;
   refreshMyStats();
 }
@@ -259,6 +265,10 @@ async function refreshMyStats() {
 function bindAuthUI() {
   $('login-btn').onclick = () => initVibe().then((v) => v.login()).catch((err) => hud.toast('登录失败：' + (err?.message || '网络错误')));
   $('logout-btn').onclick = () => { if (net.vibe) net.vibe.logout(); };
+  if(['localhost','127.0.0.1'].includes(location.hostname)) {
+    renderAuth(null);
+    return;
+  }
   initVibe()
     .then((vibe) => {
       vibe.onAuthChange((user) => renderAuth(user));
@@ -286,7 +296,7 @@ async function connect() {
   $('menu').classList.add('hidden');
   $('loading').classList.remove('hidden');
   try {
-    if (relayMode !== 'relay') {
+    if (!['relay','local'].includes(relayMode)) {
       $('loading-text').textContent = '初始化 VibeHub…';
       try {
         await initVibe();
@@ -300,7 +310,7 @@ async function connect() {
         $('loading-text').textContent = 'VibeHub 不可用，切换公网中继…';
       }
     } else {
-      $('loading-text').textContent = '连接公网中继房间…';
+      $('loading-text').textContent = relayMode==='local'?'连接同设备频道…':'连接公网中继房间…';
     }
     const res = await net.join({
       name,
@@ -345,6 +355,7 @@ async function connectOffline() {
   try {
     if (net.connected || net.host) net.leave(); // 清掉可能残留的联机状态
     net.offline = true;
+    net.transport = 'offline';
     net.connected = false;
     net.isHost = true;
     net.peerId = 'offline-local';
@@ -408,8 +419,9 @@ function enterGame(welcome) {
   renderer.setupSky(state.map.sky);
   renderer.setupLights(state.map);
   applySettings();
-  state.mapGroup = buildMapMesh(state.map);
+  state.mapGroup = buildMapMesh(state.map, state.mode);
   renderer.scene.add(state.mapGroup);
+  renderer.configureMap(state.mapGroup);
   rebuildViewmodel('k9');
   renderer.scene.add(renderer.camera);
   renderer.setupViewmodelLight();
@@ -442,6 +454,7 @@ function enterGame(welcome) {
     // 生化模式：商店按钮用于打开“选枪”，保留并改标签；拆弹模式为购买菜单
     if (state.mode !== 'defusal') {
       const shopBtn = document.getElementById('shop-btn');
+      shopBtn?.classList.toggle('hidden',state.mode!=='zombie');
       const label = shopBtn?.querySelector('.btn-label');
       if (label) label.textContent = '选枪';
     }
@@ -462,7 +475,9 @@ function enterGame(welcome) {
     }
   }
 
+  const session = state.selfId;
   loadClientMods({ net, hud, state, settings }).then((mods) => {
+    if(!state.inGame || session!==state.selfId) return unloadMods(mods);
     state.mods = mods;
   });
 }
@@ -536,6 +551,12 @@ function openMobileChat() {
 }
 
 function backToMenu() {
+  unloadMods(state.mods);
+  state.mods=[];
+  registerModWeapons([]);
+  input.reset();
+  effects.clear();
+  state.snap = null;
   state.connected = false;
   state.inGame = false;
   input.active = false;
@@ -559,22 +580,22 @@ function backToMenu() {
   state.pendingLocal = null;
   state.lastSwitchSeq = 0;
   if (state.mapGroup) {
-    renderer.scene.remove(state.mapGroup);
+    release(state.mapGroup);
     state.mapGroup = null;
   }
-  for (const vm of Object.values(state.viewmodels)) renderer.camera.remove(vm);
+  for (const vm of Object.values(state.viewmodels)) release(vm);
   state.viewmodels = {};
   state.viewmodel = null;
   if (state.bombMesh) {
-    renderer.scene.remove(state.bombMesh);
+    release(state.bombMesh);
     state.bombMesh = null;
   }
   for (const rec of state.players.values()) {
-    renderer.scene.remove(rec.mesh);
-    if (rec.tag) renderer.scene.remove(rec.tag);
+    release(rec.mesh);
+    if (rec.tag) release(rec.tag);
   }
   state.players.clear();
-  state.touchUI?.remove();
+  state.touchUI?.dispose();
   state.touchUI = null;
   $('hud').classList.add('hidden');
   $('menu').classList.remove('hidden');
@@ -585,8 +606,8 @@ function backToMenu() {
 // ---------------- 战绩持久化（低频，符合数据分层） ----------------
 function persistMatch(msg) {
   const my = state.self;
-  const myTeam = my.team === 1 ? (state.mode === 'defusal' ? 'CT' : 'HUMAN') : (state.mode === 'defusal' ? 'T' : 'ZOMBIE');
-  const won = msg.winner === myTeam;
+  const myTeam = my.team === 1 ? (state.mode !== 'zombie' ? 'CT' : 'HUMAN') : (state.mode !== 'zombie' ? 'T' : 'ZOMBIE');
+  const won = state.modeCfg.teamBased ? msg.winner === myTeam : msg.winnerId === state.selfId;
   // 玩家战绩 → vibe.save（本人读写）
   if (net.vibe?.isLoggedIn && net.vibe.isLoggedIn()) {
     net.vibe.save.get('stats')
@@ -618,11 +639,6 @@ function persistMatch(msg) {
 
 // ---------------- 事件接线 ----------------
 function wireEvents() {
-  net.on('*', (msg) => {
-    if (msg.type !== 'state' && state.mods.length) {
-      dispatchMods(state.mods, msg.type, msg);
-    }
-  });
   // 客户端 Mod 可以订阅任意协议消息（kill/damage/hit/shot_fx/round_* …）
   net.on('*', (msg) => dispatchMods(state.mods, msg && msg.type, msg));
   net.on('welcome', (msg) => enterGame(msg));
@@ -665,7 +681,6 @@ function wireEvents() {
       sfx.kill();
       hud.killConfirm(msg.headshot, msg.weapon);
     }
-    dispatchMods(state.mods, 'kill', msg);
   });
   net.on('damage', (msg) => {
     hud.damageFlash();
@@ -682,14 +697,12 @@ function wireEvents() {
     } else if (msg.from === state.selfId) {
       hud.damageDirection(0);
     }
-    dispatchMods(state.mods, 'damage', msg);
   });
   net.on('hit', (msg) => {
     hud.hitmarker(msg.headshot);
     sfx.hit(msg.headshot);
     if (msg.headshot) sfx.ding();
     hud.damageNumber(msg.dmg, msg.headshot);
-    dispatchMods(state.mods, 'hit', msg);
   });
   // 他人开火：曳光弹 + 枪口焰 + 空间化枪声 + 近失弹呼啸
   net.on('shot_fx', (msg) => {
@@ -739,14 +752,12 @@ function wireEvents() {
     effects.explosion(msg.pos);
     sfx.explosion(msg.pos);
     if (state.self.alive && distance(state.self.pos, msg.pos) < 12) hud.damageFlash();
-    dispatchMods(state.mods, 'explosion', msg);
   });
   net.on('bomb_planted', (msg) => {
     hud.hideUseProgress();
     hud.banner('炸弹已安放！', 'CT 方请立即拆除（E）');
     sfx.plant();
     effects.plantBeacon(msg.pos);
-    dispatchMods(state.mods, 'bomb_planted', msg);
   });
   net.on('bomb_pickup', () => {
     hud.toast('已拾取炸弹，前往安放点按 E 安放');
@@ -759,14 +770,12 @@ function wireEvents() {
     hud.hideUseProgress();
     hud.banner('炸弹已拆除！', 'CT 方获胜');
     sfx.defuse();
-    dispatchMods(state.mods, 'bomb_defused', msg);
   });
   net.on('bomb_exploded', (msg) => {
     hud.hideUseProgress();
     hud.banner('炸弹爆炸！', 'T 方获胜');
     sfx.explosion();
     effects.explosion(msg.pos);
-    dispatchMods(state.mods, 'bomb_exploded', msg);
   });
   net.on('round_start', (msg) => {
     hud.hideUseProgress();
@@ -774,7 +783,6 @@ function wireEvents() {
     hud.banner(cfg.rounds ? `第 ${msg.round} 回合开始` : '对局开始', MODE_LABEL[state.mode]);
     if (state.mode === 'defusal') hud.toast('购买结束，回合开始');
     sfx.roundStart();
-    dispatchMods(state.mods, 'round_start', msg);
   });
   net.on('buy_phase', (msg) => {
     hud.hideUseProgress();
@@ -783,8 +791,8 @@ function wireEvents() {
   });
   net.on('round_end', (msg) => {
     hud.hideUseProgress();
-    const ffa = state.mode === 'gungame';
-    const myTeam = state.mode === 'defusal' || state.mode === 'tdm'
+    const ffa = !state.modeCfg.teamBased;
+    const myTeam = state.mode !== 'zombie'
       ? (state.self.team === 1 ? 'CT' : 'T')
       : (state.self.team === 1 ? 'HUMAN' : 'ZOMBIE');
     const win = ffa ? msg.winnerId === state.selfId : msg.winner === myTeam;
@@ -796,18 +804,14 @@ function wireEvents() {
       : `${modeCfg(state.mode).label} 结束 · ${reasonText(msg.reason)}`;
     hud.banner(winnerText(msg), subtitle, win);
     sfx.roundEnd(!!win);
-    dispatchMods(state.mods, 'round_end', msg);
   });
   net.on('match_end', (msg) => {
-    hud.banner('比赛结束', `胜者：${msg.winnerName || msg.winner}`);
-    sfx.roundEnd(true);
+    hud.banner('比赛结束', winnerText(msg), null, 5600);
     persistMatch(msg);
-    dispatchMods(state.mods, 'match_end', msg);
   });
   // 军备竞赛：开局阶梯 / 升级 / 夺冠
   net.on('rules', (msg) => {
     state.rules = msg.rules || state.rules;
-    dispatchMods(state.mods, 'rules', msg);
   });
   net.on('gg_start', (msg) => {
     state.ggLadder = msg.ladder || state.ggLadder;
@@ -822,22 +826,19 @@ function wireEvents() {
     } else {
       hud.addKillFeed({ type: 'sys', text: `${msg.name || '玩家'} 升到 Lv ${msg.level + 1}` });
     }
-    dispatchMods(state.mods, 'gg_level', msg);
   });
   net.on('gg_win', (msg) => {
     hud.banner(`${msg.name || '玩家'} 用匕首夺冠`, '军备竞赛结束');
-    sfx.roundEnd(msg.id === state.selfId);
+
   });
   net.on('infected', (msg) => {
     if (msg.id === state.selfId) {
       hud.banner('你被感染了！', '成为僵尸，感染所有人类');
       sfx.zombie();
     }
-    dispatchMods(state.mods, 'infected', msg);
   });
   net.on('chat', (msg) => {
     hud.addChat(msg.name, msg.text, msg.system);
-    dispatchMods(state.mods, 'chat', msg);
   });
   net.on('player_joined', (msg) => {
     hud.addChat('系统', `${msg.name} 加入了房间`, true);
@@ -846,8 +847,8 @@ function wireEvents() {
     hud.addChat('系统', `${msg.name} 离开了房间`, true);
     const rec = state.players.get(msg.id);
     if (rec) {
-      renderer.scene.remove(rec.mesh);
-      if (rec.tag) renderer.scene.remove(rec.tag);
+      release(rec.mesh);
+      if (rec.tag) release(rec.tag);
       state.players.delete(msg.id);
     }
   });
@@ -869,7 +870,6 @@ function wireEvents() {
     if (msg.servants > 0) parts.push(`${msg.servants} 只尸仆`);
     hud.banner('琉璃决战 · 不死不休', (parts.length ? parts.join(' · ') : '最终决战') + ' · 死亡不再复活');
     sfx.roundStart();
-    dispatchMods(state.mods, 'finale_start', msg);
   });
   net.on('zombie_boost', () => {
     hud.toast('丧尸加速！F 技能冷却 20 秒');
@@ -880,18 +880,30 @@ function wireEvents() {
     if (rec) effects.impact({ x: rec.next.x, y: rec.next.y + 1, z: rec.next.z }, 'spark');
     sfx.boost();
   });
+  net.on('slam_warning', ({pos,radius,delay})=>{
+    if(!pos || ![pos.x,pos.y,pos.z,radius,delay].every(Number.isFinite))return;
+    const ring=new THREE.Mesh(new THREE.RingGeometry(radius-.16,radius,64),
+      new THREE.MeshBasicMaterial({color:0xff542f,side:THREE.DoubleSide}));
+    ring.rotation.x=-Math.PI/2;
+    ring.position.set(pos.x,pos.y+.05,pos.z);
+    effects._add(ring,Math.min(2,delay));
+    state.dangerRing=ring;
+    if(!state.self.isZombie) hud.toast('尸王震地 · 跳跃避开或爆头打断');
+  });
+  net.on('slam_break',()=>{
+    if(state.dangerRing) state.dangerRing.visible=false;
+    hud.toast('震地已打断');
+  });
+  net.on('shockwave',({pos})=>effects.explosion(pos));
   net.on('reloading', (msg) => {
     // 换弹动画/音效都以该武器真实 reloadTime 为时长，动画与服务器逻辑同步收尾
+    if (!state.self.alive || msg.weapon !== state.selfWeaponId) return;
     const def = weaponDef(msg?.weapon || state.selfWeaponId) || {};
     const dur = def.reloadTime || 1.8;
     sfx.reload(def.sound || 'rifle', dur);
-    state.self.reloadAnim = { t: 0, dur: Math.max(0.4, dur) };
-    // 弹匣掉落：从枪身位置往右下掉，是第一人称"真的在换弹"的关键细节
-    if (state.viewmodel && !def.melee && !def.projectile) {
-      const wp = state.viewmodel.localToWorld(new THREE.Vector3(0, -0.16, 0.06));
-      effects.magDrop(wp);
-    }
+    state.self.reloadAnim = { t: 0, empty: msg.empty ?? !state.self.ammo, dur: Math.max(0.4, dur) };
   });
+  net.on('reloaded', () => { state.self.reloadAnim = null; });
   net.on('use_progress', (msg) => {
     hud.showUseProgress(msg.action, msg.progress);
     const step = Math.floor(msg.progress * 10);
@@ -929,6 +941,7 @@ function wireEvents() {
   });
   // 诊断计数器：各武器实际射速（房主 shot 事件）
   net.on('switch', (msg) => {
+    if (msg.seq != null && msg.seq < state.lastSwitchSeq) return;
     state.lastSwitchSeq = msg.seq ?? state.lastSwitchSeq;
     if (msg.slot === 2 && msg.w) state.selfPrimaryId = msg.w;
     if (state.pendingLocal && msg.w === state.pendingLocal.w) state.pendingLocal = null; // 房主已确认
@@ -965,6 +978,8 @@ function winnerText(msg) {
 
 function reasonText(reason) {
   return {
+    score: '达到目标分数',
+    knife: '匕首终结',
     elimination: '对方全灭',
     explosion: '炸弹爆炸',
     defused: '炸弹被拆除',
@@ -1004,6 +1019,10 @@ function remoteShotSound(snd, id) {
 
 // ---------------- 快照与插值 ----------------
 function handleState(msg) {
+  if (!Array.isArray(msg.p) || msg.p.length>64 || !Number.isFinite(msg.t) || !msg.r) return;
+  if (msg.p.some(e=>!e || ![e.x,e.y,e.z,e.ya,e.pi].every(Number.isFinite))) return;
+  if (state.snap && (msg.r.rn < state.snap.r.rn ||
+      (msg.r.rn === state.snap.r.rn && msg.t < state.snap.t))) return;
   state.lastStateAt = performance.now();
   state.round = msg.r;
   state.snap = msg; // 供记分板读取（含全部玩家击杀/死亡/得分）
@@ -1017,7 +1036,7 @@ function handleState(msg) {
     }
     let rec = state.players.get(e.i);
     if (!rec) {
-      const mesh = buildPlayer({ zombie: !!e.zb, team: e.t });
+      const mesh = buildPlayer({ zombie: !!e.zb, team: e.t, form:e.ft });
       mesh.position.set(e.x, e.y, e.z);
       mesh.rotation.y = e.ya;
       renderer.scene.add(mesh);
@@ -1037,9 +1056,9 @@ function handleState(msg) {
       rec.last = rec.next;
       rec.next = e;
       rec.t0 = performance.now();
-      if (rec.zombie !== !!e.zb || rec.team !== e.t) {
-        renderer.scene.remove(rec.mesh);
-        const mesh = buildPlayer({ zombie: !!e.zb, team: e.t });
+      if (rec.zombie !== !!e.zb || rec.team !== e.t || rec.last.ft!==e.ft) {
+        release(rec.mesh);
+        const mesh = buildPlayer({ zombie: !!e.zb, team: e.t, form:e.ft });
         mesh.position.set(e.x, e.y, e.z);
         renderer.scene.add(mesh);
         rec.mesh = mesh;
@@ -1087,8 +1106,8 @@ function handleState(msg) {
   // 快照里没出现的玩家（离房/换图）直接清理
   for (const [id, rec] of state.players) {
     if (!seen.has(id)) {
-      renderer.scene.remove(rec.mesh);
-      if (rec.tag) renderer.scene.remove(rec.tag);
+      release(rec.mesh);
+      if (rec.tag) release(rec.tag);
       state.players.delete(id);
     }
   }
@@ -1110,7 +1129,7 @@ function handleState(msg) {
   }
   for (const [id, m] of state.grenadeMeshes) {
     if (!projSeen.has(id)) {
-      renderer.scene.remove(m);
+      release(m);
       state.grenadeMeshes.delete(id);
     }
   }
@@ -1121,7 +1140,7 @@ function handleState(msg) {
   if (b) {
     if (b.carried) {
       if (state.bombMesh) {
-        renderer.scene.remove(state.bombMesh);
+        release(state.bombMesh);
         state.bombMesh = null;
       }
     } else {
@@ -1133,7 +1152,7 @@ function handleState(msg) {
       state.bombMesh.userData.planted = !!b.planted;
     }
   } else if (state.bombMesh) {
-    renderer.scene.remove(state.bombMesh);
+    release(state.bombMesh);
     state.bombMesh = null;
   }
 
@@ -1142,6 +1161,7 @@ function handleState(msg) {
 
 function applySelfState(e) {
   const s = state.self;
+  if(!e.al) s.reloadAnim=null;
   s.alive = !!e.al;
   s.isZombie = !!e.zb;
   s.skillCd = e.sk ?? 0;
@@ -1213,13 +1233,17 @@ function applySelfState(e) {
     rebuildViewmodel(e.w);
     window.__viewmodelWeapon = e.w;
   }
+  if(e.al && e.w===state.selfWeaponId && e.reload>0){
+    const dur=weaponDef(e.w)?.reloadTime;
+    if(dur) s.reloadAnim={dur,t:Math.max(0,dur-e.reload),empty:e.am===0};
+  }else if(e.w===state.selfWeaponId && !e.reload) s.reloadAnim=null;
   hud.setSelf(e, state.round, s.alive);
   // 技能按钮（丧尸加速）只在生化模式且自身为丧尸时出现，
   // 判定标准与 hud.setSelf 里的 F 加速指示一致，避免拆弹模式挂着无效按钮。
   state.touchUI?.setSkillVisible?.(state.mode === 'zombie' && !!e.zb);
   // 切枪按钮：丧尸只有尸爪，切枪无意义（localCycleWeapon 对丧尸直接 return），
   // 置灰避免玩家反复点击却毫无反馈。
-  state.touchUI?.setSwitchEnabled?.(!e.zb);
+  state.touchUI?.setSwitchEnabled?.(!e.zb && state.mode!=='gungame');
   state.touchUI?.setGrenadeEnabled?.(!e.zb && (e.g ?? 0) > 0);
 }
 
@@ -1253,6 +1277,8 @@ function rebuildViewmodel(id) {
     state.viewmodels[key] = vm;
   }
   for (const [k, v] of Object.entries(state.viewmodels)) v.visible = k === key;
+  state.throwAnimAt=0;
+  state.drawAt = performance.now();
   state.viewmodel = vm;
   state.vmKick = 0;
   state.vmSwing = 0;
@@ -1261,6 +1287,8 @@ function rebuildViewmodel(id) {
 
 // 槽位 → 武器 id（本地乐观切枪用；主武器保留当前快照里的 id，兼容 Mod 替换）
 function weaponIdForSlot(slot) {
+  if(state.mode==='sniper' && slot!==2 && slot!==0)return null;
+  if(state.mode==='gungame')return null;
   if (state.self.isZombie) return slot === 0 ? 'zclaw' : null;
   if (slot === 0) return 'fang';
   if (slot === 1) return 'k9';
@@ -1482,7 +1510,7 @@ function updateCamera(dt, frame) {
   const cam = renderer.camera;
   const s = state.self;
   cam.position.set(s.pos.x, s.pos.y + (s.crouch ? 1.05 : 1.62), s.pos.z);
-  const ap = frame.ads && !s.isZombie && s.alive ? adsParams(state.selfWeaponId) : null;
+  const ap = frame.ads && !s.reloadAnim && !s.isZombie && s.alive ? adsParams(state.selfWeaponId) : null;
   // 开镜参数在关镜回退期间保留，确保枪模型/倍率/镜片都能平滑退回腰射（补出关镜动画）
   if (ap) state.activeAds = ap;
   const active = state.activeAds;
@@ -1580,6 +1608,7 @@ function updateViewmodelAnim(s, vm, dt, adsT, active, scoped, frame) {
 
   // ---- 换弹动画 ----
   let reloadPose = null;
+  if (!s.alive) s.reloadAnim = null;
   const rl = s.reloadAnim;
   if (rl && rl.t < rl.dur) {
     rl.t += dt;
@@ -1591,18 +1620,19 @@ function updateViewmodelAnim(s, vm, dt, adsT, active, scoped, frame) {
     const shake = p > 0.3 && p < 0.78 ? Math.sin(p * 46) * (1 - Math.abs(p - 0.54) / 0.24) : 0;
     reloadPose = {
       px: -0.06 * down,
-      py: -0.20 * down + shake * 0.012,
-      pz: 0.10 * down,
-      rx: 0.62 * down,
+      py: 0.088 * down + shake * 0.012,
+      pz: -0.028 * down,
+      rx: -0.14 * down,
       ry: -0.30 * down,
-      rz: 0.26 * down + shake * 0.05,
+      rz: -0.55 * down + shake * 0.05,
     };
     if (rl.t >= rl.dur) s.reloadAnim = null;
   }
 
+  cycleAction(vm, rl ? rl.t / rl.dur : 0, state.vmKick, rl?.empty);
   // ---- 合成位姿：基础 + 开镜插值 ----
   const baseX = 0.24 + Math.sin(ph * 0.5) * 0.006;
-  const baseY = -0.22;
+  const baseY = -0.205 + Math.sin(performance.now()*.0025)*.002;
   const baseZ = state.vmBaseZ ?? -0.5;
   let nX = baseX + bobX + state.vmKick * 0.006;
   let nY = baseY + bobY - state.vmKick * 0.04;
@@ -1610,7 +1640,30 @@ function updateViewmodelAnim(s, vm, dt, adsT, active, scoped, frame) {
   let rotX = state.vmKick * 0.1;
   let rotY = 0;
   let rotZ = bobRoll;
+  const turn = s.yaw - (state.previousYaw ?? s.yaw);
+  state.previousYaw = s.yaw;
+  state.sway = THREE.MathUtils.damp(state.sway || 0, clamp(Math.sin(turn)/Math.max(dt,.001),-4,4),12,dt);
+  rotY += state.sway * .018;
+  const run = frame.s && movingNow && !frame.fire && !rl ? 1 : 0;
+  state.runPose = THREE.MathUtils.damp(state.runPose || 0,run,9,dt);
+  rotZ -= .22 * state.runPose;
+  nY -= .04 * state.runPose;
+  const raise = 1-THREE.MathUtils.smoothstep(performance.now()-state.drawAt,0,def.id==='bruiser'?340:210);
+  nY -= .18 * raise;
+  rotX -= .42 * raise;
 
+  state.inspect = THREE.MathUtils.damp(state.inspect||0,
+    input.keys.has('KeyV') && !rl && !frame.fire && !frame.ads && !movingNow ? 1:0,9,dt);
+  nX -= .17*state.inspect;
+  nY += .125*state.inspect;
+  rotY += .96*state.inspect;
+  rotZ -= .33*state.inspect;
+  if(def.projectile && state.throwAnimAt){
+    const p=clamp((performance.now()-state.throwAnimAt)/480,0,1);
+    nY+=.22*Math.sin(p*Math.PI);
+    nZ+=.13*Math.sin(p*2*Math.PI);
+    rotX+=.78*Math.sin(p*2*Math.PI);
+  }
   if (swingPose) {
     // 近战挥砍幅度不受开镜插值影响（近战不参与开镜）
     nX += swingPose.px;
@@ -1657,6 +1710,15 @@ function updateRemotePlayers(dt, now) {
   for (const rec of state.players.values()) {
     const mesh = rec.mesh;
     const parts = mesh.userData.parts;
+    const distance=mesh.position.distanceTo(renderer.camera.position);
+    const limit=({low:10,medium:18,high:31,ultra:48})[settings.quality]||31;
+    if(mesh.userData.far !== (distance>limit)){
+      mesh.userData.far=distance>limit;
+      for(const lod of mesh.userData.levels) {
+        lod.near.visible=!mesh.userData.far;
+        lod.far.visible=mesh.userData.far;
+      }
+    }
 
     // ---- 倒地：向后塌倒 → 停留 → 隐藏（比瞬间消失清楚得多）----
     if (rec.death) {
@@ -1722,6 +1784,20 @@ function updateRemotePlayers(dt, now) {
         parts.legR.rotation.x = -swing;
         parts.torso.rotation.x = 0.02 + 0.05 * amp;
       }
+      if(b.slamming){
+        parts.armL.rotation.x=parts.armR.rotation.x=-2.8;
+        parts.torso.rotation.x=-.15;
+      }
+      if(parts.gun){
+        const reload=b.reload ? Math.sin(Math.PI*clamp(b.reload/(weaponDef(b.w)?.reloadTime||2),0,1)) : 0;
+        parts.gun.rotation.x=-rec.pitch-.48*reload;
+        parts.armL.rotation.x+=.56*reload;
+        parts.gun.visible=!weaponDef(b.w)?.melee;
+      }
+      if(b.air) {
+        parts.legL.rotation.x=-.5;
+        parts.legR.rotation.x=.62;
+      }
       if (crouch) {
         parts.legL.rotation.x = -0.95;
         parts.legR.rotation.x = -0.55;
@@ -1739,7 +1815,7 @@ function updateRemotePlayers(dt, now) {
 
 function updateCrosshair(dt, frame) {
   const s = state.self;
-  const ap = frame.ads && !s.isZombie && s.alive ? adsParams(state.selfWeaponId) : state.activeAds;
+  const ap = frame.ads && !s.reloadAnim && !s.isZombie && s.alive ? adsParams(state.selfWeaponId) : state.activeAds;
   const el = document.getElementById('crosshair');
   const scoped = !!(ap && ap.scope && state.adsAmount > 0.35);
   el.style.display = scoped ? 'none' : '';
@@ -1770,6 +1846,7 @@ function quickSwap() {
   const prev = state.prevVmSlot;
   if (prev === undefined || prev < 0 || prev === state.vmSlot) return;
   if (!weaponIdForSlot(prev)) return;
+  input.switchQueued=prev;
   applyLocalSwitch(prev);
 }
 
@@ -1781,11 +1858,9 @@ function throwGrenadeQuick() {
     sfx.empty();
     return;
   }
+  input.switchQueued=3;
+  input.quickThrow=true;
   applyLocalSwitch(3);
-  setTimeout(() => {
-    input.fire = true;
-    setTimeout(() => { input.fire = false; }, 90);
-  }, 130);
 }
 
 function fireVisuals(frame) {
@@ -1793,7 +1868,7 @@ function fireVisuals(frame) {
   const held = !!frame.fire;
   const press = shouldFire(def, held, !!state.wasFiring);
   state.wasFiring = held;
-  if (!press || !state.self.alive) return;
+  if (!press || !state.self.alive || state.self.reloadAnim) return;
   if ((state.self.ammo ?? 0) <= 0 && !state.self.isZombie) {
     const now = performance.now();
     if (now - (state.emptyAt || 0) > 260) {
@@ -1813,7 +1888,7 @@ function fireVisuals(frame) {
     return;
   }
   if (def.melee) {
-    if (performance.now() - (state.lastMeleeAt || 0) > 240) {
+    if (performance.now() - (state.lastMeleeAt || 0) >= 60000 / Math.max(1,def.fireRate)) {
       state.lastMeleeAt = performance.now();
       // 近战挥砍：只触发挥砍动画与挥砍音效，不产生枪口焰（近战没有枪口）
       state.vmSwing = 1;
@@ -1830,7 +1905,7 @@ function fireVisuals(frame) {
   const now = performance.now();
   if (now - (state.lastShotAt || 0) < interval) return;
   state.lastShotAt = now;
-  state.vmKick = 1;
+  state.vmKick = clamp(.55+(def.recoil??.04)*9,.62,1.32);
   sfx.shot(def.sound || 'rifle');
   const scoped = !!(state.adsAmount > 0.35 && adsParams(state.selfWeaponId)?.scope);
   if (state.viewmodel?.userData.muzzle && !scoped) {
@@ -1866,10 +1941,10 @@ function fireVisuals(frame) {
 let lastFrame = performance.now();
 function loop(now) {
   requestAnimationFrame(loop);
-  const dt = Math.min(0.1, (now - lastFrame) / 1000);
+  const elapsed = (now-lastFrame)/1000;
+  const dt = Math.min(0.1, elapsed);
   lastFrame = now;
   if (!state.inGame || state.paused) {
-    renderer.render();
     return;
   }
   const frame = updateSelf(dt, now);
@@ -1926,12 +2001,26 @@ function loop(now) {
   hud.setStatus(net.connected);
   // FPS：每 0.5s 结算一次，避免每帧改 DOM
   state.frames = (state.frames || 0) + 1;
-  state.fpsT = (state.fpsT || 0) + dt;
+  state.fpsT = (state.fpsT || 0) + elapsed;
+  if(settings.fps){
+    const samples=state.frameTimes??=[];
+    samples.push(elapsed*1000);
+    if(samples.length>240)samples.shift();
+  }
   if (state.fpsT >= 0.5) {
     state.fps = Math.round(state.frames / state.fpsT);
     state.frames = 0;
     state.fpsT = 0;
-    if (settings.fps) hud.setFps(state.fps, net.isHost);
+    renderer.adapt(state.fps);
+    if (settings.fps) {
+      const info=renderer.renderer.info.render;
+      const samples=[...state.frameTimes].sort((a,b)=>a-b);
+      const p=q=>samples[Math.floor(q*samples.length)].toFixed(1);
+      const room=net.host?.room;
+      hud.setFps(state.fps,net.isHost);
+      $('fps').textContent += ' · P95/P99 '+p(.95)+'/'+p(.99)+' ms · '+info.calls+' calls · '+info.triangles+
+        ' △ · FX '+effects.items.length+' · '+net.transport+(room?' · Bot '+room.countBots()+' · Tick '+(room.stepMs||0).toFixed(2)+' ms':'');
+    }
   }
   if (state.buyOpen && now - state.lastBuyRenderAt > 250) {
     state.lastBuyRenderAt = now;
@@ -2060,7 +2149,7 @@ function toggleBuy() {
     sfx.click();
     return;
   }
-  if (state.mode === 'tdm' || state.mode === 'gungame') {
+  if (!state.modeCfg.buy && state.mode!=='zombie') {
     hud.toast('该模式没有商店，武器随复活/升级自动发放');
     sfx.click();
     return;
@@ -2106,20 +2195,35 @@ function closeBuy() {
   if (!hud.chatOpen) input.requestLock();
 }
 
+function release(object) {
+  object.removeFromParent();
+  object.traverse(o=>{
+    if(o.isInstancedMesh) o.dispose();
+    if(!o.isSprite) o.geometry?.dispose();
+    if(o.material && !o.material.userData.shared){
+      if(o.material.map && !o.material.map.userData.cached) o.material.map.dispose();
+      o.material.dispose();
+    }
+  });
+}
+
 function rebuildMap(msg) {
-  if (state.mapGroup) renderer.scene.remove(state.mapGroup);
+  effects.clear();
+  if (state.mapGroup) release(state.mapGroup);
   state.map = MAPS[msg.map] || state.map;
+  sfx.startAmbient(state.map.ambient || "outdoor");
   // 天空/雾/光照都是按地图配置的，换图必须一起换，否则会沿用上一张图的氛围
   renderer.setupSky(state.map.sky);
   renderer.setupLights(state.map);
-  state.mapGroup = buildMapMesh(state.map);
+  state.mapGroup = buildMapMesh(state.map, state.mode);
   renderer.scene.add(state.mapGroup);
+  renderer.configureMap(state.mapGroup);
   if (state.bombMesh) {
-    renderer.scene.remove(state.bombMesh);
+    release(state.bombMesh);
     state.bombMesh = null;
   }
   for (const [id, m] of state.grenadeMeshes) {
-    renderer.scene.remove(m);
+    release(m);
     state.grenadeMeshes.delete(id);
   }
   hud.toast(`地图切换：${msg.mapName}`);

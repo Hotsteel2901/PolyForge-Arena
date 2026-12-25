@@ -6,7 +6,7 @@ export default {
   version: '1.0.0',
   init(ctx) {
     let active = true;
-    ctx.on('kill', ({ killer, victim }) => {
+    ctx.on('player_death', ({ killer, victim }) => {
       if (!active || !killer || killer === victim) return;
       const maxHp = killer.maxHp || 100;
       if (killer.alive && killer.hp < maxHp) {
@@ -16,7 +16,7 @@ export default {
       if (killer.vampStreak === 3) ctx.say(`🔥 ${killer.name} 进入嗜血三连杀！`);
       else if (killer.vampStreak === 5) ctx.say(`💀 ${killer.name} 五杀暴走！势不可挡！`);
     });
-    ctx.on('player_death', ({ player }) => {
+    ctx.on('player_death', ({ victim: player }) => {
       if (player) player.vampStreak = 0;
     });
     ctx.command('vamp', (p) => {

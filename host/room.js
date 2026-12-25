@@ -1,3 +1,4 @@
+import { updateKing } from './finale.js';
 // 房间：固定步长模拟、模式编排、输入处理、武器/投掷物/快照/事件总线。
 
 import { TICK_RATE, TICK_MS, SNAPSHOT_INTERVAL_MS, TEAM, S2C, EVENT, PHYS, MODE, FINALE, HEALTH_BOX_HEAL, ZOMBIE_BOOST_SPEED, ZOMBIE_BOOST_DURATION, ZOMBIE_BOOST_COOLDOWN } from '../shared/constants.js';
@@ -6,7 +7,7 @@ import { PRICES, START_MONEY, MONEY_CAP, WIN_REWARD, LOSS_REWARD, PLANT_REWARD, 
 import { MAPS } from '../shared/maps/index.js';
 import { movePlayer } from '../shared/physics.js';
 import { createPlayer, spawnPlayer, damagePlayer, killPlayer, respawnZombie, giveLoadout, eyeHeight } from './player.js';
-import { performShot } from './hitscan.js';
+import { performShot, traceWorld } from './hitscan.js';
 import { tickBot, createBotBrain } from './bots.js';
 import { loadServerMods } from './mods.js';
 import { DefusalRound } from './modes/defusal-core.js';
@@ -72,7 +73,8 @@ export class Room {
       tdm: ['pit', 'foundry', 'vertex'],
       gungame: ['pit', 'vertex', 'foundry'],
     }[mode] || ['vertex', 'obsidian'];
-    this.rotationIdx = 0;
+    this.rotation.push(...Object.keys(MAPS).filter(id=>!this.rotation.includes(id)));
+    this.rotationIdx = this.rotation.indexOf(mapId);
     this.modResults = { loaded: [], errors: [] };
     this.commands = new Map(); // 聊天命令（Mod 注册，如 !grav 0.4）
     this.log = (...args) => console.log(`[room:${id}]`, ...args);
@@ -80,10 +82,12 @@ export class Room {
   }
 
   start() {
+    if(this.readyPromise) return this.readyPromise;
     this.readyPromise = (async () => {
       await Promise.resolve(); // 让加入流程先完成（addPlayer 在同步阶段执行）
       if (this.config.mods !== false) await this.reloadMods();
       else this.log('mods disabled (MODS=0)');
+      if(this.stopped) return;
       this.fillBots();
       if (this.mode === MODE.DEFUSAL) this.beginBuyPhase();
       else this.startRound();
@@ -98,6 +102,7 @@ export class Room {
   }
 
   stop() {
+    this.stopped = true;
     if (this.timer) clearInterval(this.timer);
   }
 
@@ -133,6 +138,7 @@ export class Room {
   }
 
   broadcast(msg) {
+    if(!this.connections.size)return;
     const json = JSON.stringify(msg);
     for (const send of this.connections.values()) {
       try {
@@ -214,8 +220,8 @@ export class Room {
     if (p.teamPref === 't') p.team = TEAM.T;
     else if (p.teamPref === 'ct') p.team = TEAM.CT;
     else {
-      const ct = [...this.players.values()].filter((x) => x.team === TEAM.CT).length;
-      const t = [...this.players.values()].filter((x) => x.team === TEAM.T).length;
+      const ct = [...this.players.values()].filter((x) => x !== p && x.team === TEAM.CT).length;
+      const t = [...this.players.values()].filter((x) => x !== p && x.team === TEAM.T).length;
       p.team = ct <= t ? TEAM.CT : TEAM.T;
     }
     return p.team;
@@ -254,6 +260,7 @@ export class Room {
       if (this.mode !== MODE.GUNGAME) this.assignTeam(p);
       const spot = this.pickSpawn(p.team === TEAM.CT ? 'CT' : 'T');
       spawnPlayer(this, p, p.team, spot);
+      if (this.modeCfg.forcedPrimary) this._applyForcedLoadout(p,this.modeCfg.forcedPrimary);
     } else {
       // 若开局随机已把该玩家选为僵尸，则保持僵尸身份
       p.team = p.isZombie ? TEAM.ZOMBIE : TEAM.HUMAN;
@@ -355,7 +362,7 @@ export class Room {
             if (rec.slot === 2) p.activeSlot = 2;
           }
           else if (rec.item === 'armor') p.armor = 100;
-          else if (rec.item === 'grenade') p.grenadeCount = Math.min(5, p.grenadeCount + 1);
+          else if (rec.item === 'grenade' && !survived.get(p.id)) p.grenadeCount = Math.min(5, p.grenadeCount + 1);
         }
         p.boughtItems = [];
       }
@@ -377,7 +384,7 @@ export class Room {
         p.zombieSince = 0;
       });
       // 初始僵尸数量：约 18%，单局最多 2 只，避免开局就形成压倒性数量优势
-      const zombieCount = Math.max(1, Math.min(2, Math.floor(all.length * 0.18), all.length));
+      const zombieCount = Math.min(all.length, Math.max(1, Math.min(2, Math.floor(all.length * 0.18))));
       const pool = [...all].sort(() => Math.random() - 0.5);
       for (let i = 0; i < zombieCount; i++) {
         pool[i].isZombie = true;
@@ -399,6 +406,10 @@ export class Room {
     const cfg = this.modeCfg;
     const all = [...this.players.values()];
     for (const p of all) {
+      p.alive=false;
+      p.team=p.teamPref==='ct'?TEAM.CT:p.teamPref==='t'?TEAM.T:TEAM.NONE;
+    }
+    for (const p of all) {
       p.isZombie = false;
       this.assignTeam(p, true);
       p.ggLadder = cfg.ladder || null;
@@ -410,12 +421,14 @@ export class Room {
       p.boughtItems = [];
       p.bombCarrier = false;
     }
-    if (cfg.gravityMult) this.setRule('gravity', PHYS.GRAVITY * cfg.gravityMult);
+    if (cfg.gravityMult) this.setRule('gravity', cfg.gravityMult);
     this.spawnAll();
     if (cfg.forcedPrimary) {
       for (const p of all) this._applyForcedLoadout(p, cfg.forcedPrimary);
     }
     this._kothAcc = 0;
+    this.capture = 0;
+    this.contested = false;
     if (this.mode === MODE.TDM || this.mode === MODE.SNIPER || this.mode === MODE.KOTH) {
       this.core = new TdmRound({
         scoreLimit: cfg.scoreLimit,
@@ -432,6 +445,7 @@ export class Room {
     } else if (this.mode === MODE.FFA) {
       this.core = new TdmRound({
         scoreLimit: 9999,
+        personal: true,
         duration: cfg.roundTime,
         onEvent: (e) => this.handleRoundEvent(e),
       });
@@ -455,10 +469,12 @@ export class Room {
     const fang = this.weapons.get('fang');
     if (!def) return;
     p.weapons.clear();
-    if (fang) p.weapons.set('fang', new WeaponRuntime(fang));
-    p.weapons.set(def.id, new WeaponRuntime(def));
+    if (fang) p.weapons.set(fang.slot, new WeaponRuntime(fang));
+    p.weapons.set(def.slot, new WeaponRuntime(def));
     p.activeSlot = def.slot;
     p.activeWeaponId = def.id;
+    p.grenadeCount=0;
+    if(this.mode===MODE.SNIPER) p.armor=0;
   }
 
   respawnContinuous(p) {
@@ -470,15 +486,12 @@ export class Room {
 
   // 实体炸弹放在 T 出生点前方（未激活），方便 T 方开局拾取
   placeBombAtSpawn() {
-    const tSpawns = this.map.spawns.T || this.map.spawns['T'] || [{ x: 0, z: 0, yaw: 0 }];
-    const s = tSpawns[0];
-    const fx = -Math.sin(s.yaw ?? 0);
-    const fz = -Math.cos(s.yaw ?? 0);
+    const s = this.map.dropPoint;
     this.bomb = {
       planted: false,
       carried: false,
       carrierId: null,
-      pos: { x: s.x + fx * 3.2, y: (s.y ?? 0) + 0.06, z: s.z + fz * 3.2 },
+      pos: { x: s.x, y: (s.y ?? 0) + 0.06, z: s.z },
       timeLeft: 0,
     };
   }
@@ -495,21 +508,40 @@ export class Room {
   }
 
   pickSpawn(teamKey) {
-    const spots = this.map.spawns[teamKey] || this.map.spawns.HUMAN || [{ x: 0, z: 0, yaw: 0 }];
-    const order = spots.map((_, i) => i).sort(() => Math.random() - 0.5);
-    for (const i of order) {
-      const s = spots[i];
-      const taken = [...this.players.values()].some(
-        (q) => q.alive && Math.hypot(q.pos.x - s.x, q.pos.z - s.z) < 2.2
-      );
-      if (!taken) return s;
+    const {spawns} = this.map;
+    const spots = this.modeCfg.teamBased ? spawns[teamKey] : [...spawns.CT,...spawns.T];
+    const side = TEAM[teamKey];
+    const candidates = [...spots];
+    if(spots.length<this.players.size){
+      for(const spot of spots){
+        const extra=this.map.nav.find(n=>Math.abs(n.y-spot.y)<.1 &&
+          Math.hypot(n.x-spot.x,n.z-spot.z)<5 &&
+          candidates.every(c=>Math.hypot(c.x-n.x,c.z-n.z)>2.2));
+        if(extra)candidates.push({...extra,yaw:spot.yaw});
+      }
     }
-    return spots[order[0]];
+    let best = -Infinity, chosen;
+    for (const s of candidates) {
+      let score = Math.random()*2, nearest = 32;
+      for (const q of this.players.values()) {
+        if (!q.alive) continue;
+        const dx=q.pos.x-s.x, dz=q.pos.z-s.z, dy=q.pos.y-s.y;
+        const d=Math.hypot(dx,dy,dz);
+        if (d<2.2) score-=100;
+        if (this.modeCfg.rounds || (this.modeCfg.teamBased && q.team===side)) continue;
+        nearest=Math.min(nearest,d);
+        if (d>0 && d<36 && traceWorld(this.map,{x:s.x,y:s.y+1.4,z:s.z},
+            {x:dx/d,y:dy/d,z:dz/d},d)>=d) score-=12;
+      }
+      score+=nearest;
+      if(score>best){best=score; chosen=s}
+    }
+    return chosen;
   }
 
   spawnAll(opts = {}) {
     for (const p of this.players.values()) {
-      const teamKey = p.isZombie ? 'ZOMBIE' : p.team === TEAM.CT ? 'CT' : p.team === TEAM.T ? 'T' : 'HUMAN';
+      const teamKey = this.mode === MODE.ZOMBIE && !p.isZombie ? 'HUMAN' : p.isZombie ? 'ZOMBIE' : p.team === TEAM.CT ? 'CT' : p.team === TEAM.T ? 'T' : 'HUMAN';
       const spot = this.pickSpawn(teamKey);
       const keep = typeof opts.keepLoadout === 'function' ? !!opts.keepLoadout(p) : !!opts.keepLoadout;
       spawnPlayer(this, p, p.team, spot, { keepLoadout: keep });
@@ -546,7 +578,7 @@ export class Room {
       }
       if (this.mode === MODE.DEFUSAL) {
         for (const p of this.players.values()) {
-          const won = p.team === winner;
+          const won = p.team === TEAM[winner];
           p.money = Math.min(MONEY_CAP, p.money + (won ? WIN_REWARD : LOSS_REWARD));
         }
       }
@@ -694,6 +726,7 @@ export class Room {
       this.acc -= stepSec;
       steps += 1;
     }
+    if(steps) this.stepMs=(performance.now()-now)/steps;
     if (steps >= 12) this.acc = 0; // 追不上就放弃积压，宁可慢一点也不要卡死
   }
 
@@ -719,6 +752,7 @@ export class Room {
     }
 
     for (const p of this.players.values()) {
+      if (this.core?.state === "ended") break;
       if (!p.alive) {
         if (p.respawnAt && this.time >= p.respawnAt && !this.noRespawn) {
           if (this.mode === MODE.ZOMBIE) respawnZombie(this, p);
@@ -735,6 +769,10 @@ export class Room {
         tickBot(this, p);
         p.inputAt = this.time;
       }
+      if(!p.isBot && this.time-p.inputAt>.45){
+        p.input.mv.fill(0);
+        p.input.fire=p.input.j=p.input.u=p.input.s=p.input.ads=0;
+      }
       this.processInput(p);
       movePlayer(p, p.input, dt, this.map.colliders, { gravity: this.rules.gravity });
       if (p.history) {
@@ -747,41 +785,51 @@ export class Room {
         });
         p.history.prune(this.time);
       }
+      if(p.isZombieKing) updateKing(this,p);
       this.processWeapons(p);
       this.processUse(p, dt);
+      if (p.slowTicks > 0) p.slowTicks--;
       if (p.isZombie && this.time - p.lastHitAt > 3) {
         p.hp = Math.min(p.maxHp, p.hp + PHYS.ZOMBIE_REGEN * dt);
-        if (p.slowTicks > 0) p.slowTicks--;
       }
     }
 
-    this.updateProjectiles(dt);
+    if(this.core?.state==="live") this.updateProjectiles(dt);
     this.core?.update(dt);
     // 据点争夺（KOTH）：每秒检测中央据点控制权并持续加分
     if (this.mode === MODE.KOTH && this.core?.state === 'live') {
       this._kothAcc = (this._kothAcc || 0) + dt;
       if (this._kothAcc >= 1.0) {
         this._kothAcc -= 1.0;
-        const hill = (this.map.sites && this.map.sites[0]) || { pos: { x: 0, z: 0 }, radius: 6 };
+        const hill = this.map.hill;
         const rad = Math.max(4.5, hill.radius || 6);
         let ctIn = 0, tIn = 0;
         for (const p of this.players.values()) {
           if (!p.alive) continue;
-          if (Math.hypot(p.pos.x - hill.pos.x, p.pos.z - hill.pos.z) <= rad) {
+          if (Math.abs(p.pos.y-hill.pos.y)<.85 && Math.hypot(p.pos.x - hill.pos.x, p.pos.z - hill.pos.z) <= rad) {
             if (p.team === TEAM.CT) ctIn++;
             else if (p.team === TEAM.T) tIn++;
           }
         }
-        if (ctIn > 0 && tIn === 0) { this.core.addKill('CT'); this.core.addKill('CT'); }
-        else if (tIn > 0 && ctIn === 0) { this.core.addKill('T'); this.core.addKill('T'); }
+        this.contested = !!(ctIn && tIn);
+        if (!this.contested) {
+          const delta=ctIn ? 1 : tIn ? -1 : -Math.sign(this.capture);
+          this.capture=Math.max(-3,Math.min(3,this.capture+delta));
+          if(Math.abs(this.capture)===3){
+            const side=this.capture>0?'CT':'T';
+            this.core.addKill(side);
+            this.core.addKill(side);
+          }
+        }
       }
     }
     // 个人混战（FFA）击杀达标或到点结算
     if (this.mode === MODE.FFA && this.core?.state === 'live') {
       const limit = this.modeCfg.scoreLimit || 25;
       const top = [...this.players.values()].sort((a, b) => (b.kills - a.kills) || (b.score - a.score))[0];
+      if (!top && this.core.timeLeft<=0) this.core.end("DRAW","timeout");
       if (top && (top.kills >= limit || this.core.timeLeft <= 0)) {
-        this.core.end(top.name, top.kills >= limit ? 'score' : 'timeout');
+        this.core.end('FFA', top.kills >= limit ? 'score' : 'timeout', top);
       }
     }
     // 军备竞赛到点：等级最高者（并列比击杀）夺冠
@@ -807,13 +855,17 @@ export class Room {
       // 注意：必须在胜负判定之前触发。旧顺序下"丧尸全灭"会先结束回合，
       // 导致决战在整个游戏生命周期内几乎不可能出现（实测 0/12）。
       if (!this.finaleActive && this.core.timeLeft <= FINALE.DURATION) {
+        if (!aliveZombie.length) {
+          const waiting=[...this.players.values()].find(p=>p.isZombie && p.respawnAt);
+          if(waiting){respawnZombie(this,waiting);aliveZombie.push(waiting)}
+        }
         this.finaleActive = true;
         this.noRespawn = true;
         if (aliveHuman.length > 0 || aliveZombie.length > 0) this.activateFinale();
       }
       // 丧尸全灭时：决战阶段开始前给予一次"最后感染"补位，让决战有机会展开；
       // 决战已激活则按原逻辑由决战判定接管。
-      if (!this.finaleActive && aliveZombie.length === 0 && aliveHuman.length > 0) {
+      if (!this.finaleActive && aliveZombie.length === 0 && aliveHuman.length > 0 && ![...this.players.values()].some(p=>p.isZombie && p.respawnAt)) {
         const pick = aliveHuman[Math.floor(Math.random() * aliveHuman.length)];
         pick.isZombie = true;
         pick.team = TEAM.ZOMBIE;
@@ -841,7 +893,7 @@ export class Room {
 
     if (this.snapAcc >= SNAPSHOT_INTERVAL_MS) {
       this.snapAcc = 0;
-      this.broadcast(this.snapshot());
+      if(this.connections.size) this.broadcast(this.snapshot());
     }
 
     this.emit('tick', { time: this.time });
@@ -890,6 +942,9 @@ export class Room {
     }
     // 切枪即时事件 + 序号：客户端据此忽略早于切枪的旧快照
     if (slotBefore !== p.activeSlot) {
+      p.wasFiring=false;
+      const previous = p.weapons.get(slotBefore);
+      if(previous?.state==='reloading') previous.state=previous.ammo?'ready':'empty';
       p.switchSeq += 1;
       this.sendTo(p.id, { type: 'switch', w: p.weapons.get(p.activeSlot)?.def.id, slot: p.activeSlot, seq: p.switchSeq });
     }
@@ -903,7 +958,8 @@ export class Room {
 
   processWeapons(p) {
     const w = p.weapons.get(p.activeSlot);
-    const held = !!p.input.fire;
+    const held = !!(p.input.fire || p.edge.fire);
+    p.edge.fire=0;
     const fireNow = shouldFire(w?.def, held, !!p.wasFiring);
     p.wasFiring = held;
     if (!w) return;
@@ -915,10 +971,10 @@ export class Room {
     }
     if (w.state === 'empty') {
       // 空弹匣自动换弹
-      if (w.startReload(now).ok) this.sendTo(p.id, { type: 'reloading', weapon: def.id });
+      if (w.startReload(now).ok) this.sendTo(p.id, { type: 'reloading', weapon: def.id, empty: !w.ammo });
     } else if (p.input.r && w.state === 'ready' && w.ammo < w.def.magSize) {
       // 开火中按 R 也立即开始换弹
-      if (w.startReload(now).ok) this.sendTo(p.id, { type: 'reloading', weapon: def.id });
+      if (w.startReload(now).ok) this.sendTo(p.id, { type: 'reloading', weapon: def.id, empty: !w.ammo });
     }
     if (fireNow && (!p.isZombie || def.melee)) {
       if (def.melee) {
@@ -949,6 +1005,7 @@ export class Room {
   // 之前只有射手自己收得到 shot 事件，别人开火既没有声音也没有曳光弹，
   // 等于"敌人枪声完全静音"，是 FPS 里最致命的听觉信息缺失。
   broadcastShotFx(p, def) {
+    p.shotSound = {...p.pos, at:this.time};
     if (def.melee || def.projectile) return;
     const dir = directionFromAngles(p.yaw, p.pitch);
     const oy = eyeHeight(p);
@@ -974,7 +1031,7 @@ export class Room {
       // 1) 拾取：T 方在未携带、未安放且在场的炸弹旁按 E → 成为携带者
       if (p.team === TEAM.T && !p.bombCarrier && this.bomb && !this.bomb.carried && !this.bomb.planted && this.bomb.pos) {
         const d = Math.hypot(p.pos.x - this.bomb.pos.x, p.pos.z - this.bomb.pos.z);
-        if (d < 2.4) {
+        if (d < 2.4 && Math.abs(p.pos.y-this.bomb.pos.y)<1.1) {
           p.bombCarrier = true;
           this.bomb.carried = true;
           this.bomb.carrierId = p.id;
@@ -990,7 +1047,7 @@ export class Room {
       if (p.team === TEAM.T && p.bombCarrier && !this.core?.bombPlanted) {
         const site = this.map.sites.find((s) => {
           const d = Math.hypot(p.pos.x - s.pos.x, p.pos.z - s.pos.z);
-          return d < s.radius;
+          return d < s.radius && Math.abs(p.pos.y-s.pos.y)<.85;
         });
         if (site) {
           p.useTarget = `plant_${site.id}`;
@@ -1017,7 +1074,7 @@ export class Room {
       // 3) 拆除：CT 且炸弹已安放
       if (p.team === TEAM.CT && this.core?.bombPlanted) {
         const d = Math.hypot(p.pos.x - this.bomb.pos.x, p.pos.z - this.bomb.pos.z);
-        if (d < 2.4) {
+        if (d < 2.4 && Math.abs(p.pos.y-this.bomb.pos.y)<1.1) {
           p.useTarget = 'defuse';
           p.useProgress += dt;
           if (p.useProgress >= 5) {
@@ -1038,7 +1095,7 @@ export class Room {
       p.useProgress = 0;
       p.useTarget = null;
     } else if (!p.isZombie) {
-      const box = this.ammoBoxes.find((b) => b.available && Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) < 2);
+      const box = this.ammoBoxes.find((b) => b.available && Math.abs(p.pos.y-b.pos.y)<1 && Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) < 2);
       if (box) {
         let refilled = false;
         for (const w of p.weapons.values()) {
@@ -1058,7 +1115,7 @@ export class Room {
       }
       // 回血箱：人类接近按住 E 回复生命（进度条给一次满格反馈）
       if (p.hp < p.maxHp) {
-        const hb = this.healthBoxes.find((b) => b.available && Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) < 2);
+        const hb = this.healthBoxes.find((b) => b.available && Math.abs(p.pos.y-b.pos.y)<1 && Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) < 2);
         if (hb) {
           const before = p.hp;
           p.hp = Math.min(p.maxHp, p.hp + HEALTH_BOX_HEAL);
@@ -1194,7 +1251,10 @@ export class Room {
       else p.weapons.delete(rec.slot);
       if (!rec.prev && p.activeSlot === rec.slot && p.weapons.has(1)) p.activeSlot = 1;
     }
-    // 若该武器已被后续购买覆盖，则只退钱不退枪
+    // Remove the refunded runtime from the stack as well as the visible slot.
+    for(const later of p.boughtItems.slice(idx+1)){
+      if(rec.runtime && later.prev===rec.runtime) later.prev=rec.prev;
+    }
     p.money = Math.min(MONEY_CAP, p.money + rec.cost);
     p.boughtItems.splice(idx, 1);
     this.sendTo(p.id, { type: 'refund_ok', item, money: p.money });
@@ -1308,6 +1368,9 @@ export class Room {
         h: Math.max(0, Math.ceil(p.hp)),
         mx: Math.max(1, Math.ceil(p.maxHp)),
         a: Math.max(0, Math.ceil(p.armor)),
+        slamming:p.slam?1:undefined,
+        reload:w?.state==='reloading'?Math.max(0,w.reloadEnd-this.time):undefined,
+        air:p.grounded?undefined:1,
         ft: p.isCrystalHunter ? 1 : p.isZombieKing ? 2 : p.isZombieServant ? 3 : 0,
         x: +p.pos.x.toFixed(2),
         y: +p.pos.y.toFixed(2),
@@ -1339,6 +1402,7 @@ export class Room {
       });
     }
     const r = {
+      cap: this.capture, contested: this.contested,
       st: this.core?.state ?? this.state,
       rn: this.roundNum,
       tl: Math.max(0, Math.ceil(this.core?.timeLeft ?? 0)),

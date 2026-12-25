@@ -452,3 +452,68 @@ body {
 .touch-ui,.touch-controls,[id^="touch-"]{opacity:var(--btn-opacity,0.9)}
 body.touch-lefthand .touch-joy,body.touch-lefthand #touch-joy{left:auto !important;right:16px !important}
 body.touch-lefthand .touch-btns,body.touch-lefthand #touch-btns{right:auto !important;left:16px !important}
+
+/* REFORGED — match setup and combat typography */
+#menu {
+  background-color:#0b141e; background-image:linear-gradient(#21334366 1px,transparent 1px),linear-gradient(90deg,#21334366 1px,transparent 1px);background-size:36px 36px;
+  isolation: isolate;
+  padding: max(16px, env(safe-area-inset-top)) 12px max(18px, env(safe-area-inset-bottom));
+}
+#menu::before {content:"";position:fixed;inset:0;background:#08111ac9;z-index:-1}
+#menu .menu-inner {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 18px;
+  width:680px; padding:24px; background:#111e29; border:1px solid #334354;
+  border-top:4px solid #f1a84a; box-shadow:none;backdrop-filter:none;
+}
+.menu-inner > :not(.menu-row):not(.btn), #connect-btn {grid-column:1/-1}
+#menu .logo {font-size:clamp(22px,5vw,36px);font-weight:950;letter-spacing:.04em;color:white;background:none;text-align:left;line-height:1}
+#menu .logo span {-webkit-text-fill-color:#97a8bd;font-weight:400}
+#menu .tagline {color:#ffc06c;letter-spacing:.23em;text-align:left;margin:0;font-weight:700;font-size:11px}
+#auth-row {justify-content:flex-start;margin:0}
+.menu-row label,#auth-status {color:#a9bed1}
+.menu-row input,.menu-row select,.btn,.panel,.buy-panel,.buy-card,.mod-chip {border-radius:3px;background:#182835;border-color:#394b58;color:#e1edf7;min-width:0}
+.menu-row input,.menu-row select {width:100%;font-size:14px}
+.menu-row :focus-visible,.btn:focus-visible {outline:2px solid #f1a84a;outline-offset:2px}
+.btn.primary {background:#ffb357;color:#152230;letter-spacing:.16em}
+#menu-mods {justify-content:flex-start;margin:0;border-radius:2px}
+#fps {position:fixed;top:max(54px,env(safe-area-inset-top));left:12px;max-width:48vw;background:#08111ade;color:#d8f7ff;padding:6px;font:11px monospace;white-space:normal;text-align:left}
+#bottom-left,#bottom-right {filter:drop-shadow(0 1px 3px #0c131b)}
+#hint {color:#edf3ff;background:#101923bd;padding:3px 8px;max-width:40vw}
+@media(max-width:590px) {
+  #menu .menu-inner {padding:15px;gap:10px}
+  .menu-row input,.menu-row select {font-size:16px;padding:8px}
+  #menu .menu-row:has(#relay-select),#menu .menu-row:has(#room-input) {grid-column:1/-1}
+  #hint {display:none}
+}
+@media (pointer:coarse) {
+  #rotate-hint {top:calc(104px + env(safe-area-inset-top))}
+  #mods-hud {top:58px;left:12px;right:auto}
+  .mod-panel {min-width:98px;padding:4px;font-size:10px}
+  .mod-panel .mp-title,.mod-panel .mp-hint {display:none}
+  #chat-log {max-width:36vw}
+}
+@media (pointer:coarse) and (orientation:portrait) { #mods-hud {top:155px} }
+@media (max-height:620px) and (min-width:590px) {
+  #menu .menu-inner {padding:12px 20px;gap:7px 16px}
+  .menu-row {gap:2px}
+  .menu-row input,.menu-row select {padding:6px 9px}
+  #menu .btn {padding:9px}
+}
+#briefing {display:none}
+@media(min-width:910px){
+  #menu {gap:26px}
+  #menu .menu-inner {width:min(63vw,650px);margin:auto 0}
+  #briefing {display:block;align-self:center;width:min(28vw,380px);color:#e4edf6}
+  #location {font-size:23px;font-weight:800;letter-spacing:.03em}
+  #plan {display:block;width:100%;margin:15px 0;border:1px solid #394b58}
+  #mission {color:#b2c7da;font-size:14px;line-height:1.65;border-left:3px solid #efaa55;padding-left:12px}
+}
+/* Leave room for the touch cluster only on touch devices. */
+@media (max-height: 500px) and (pointer: fine) {
+  #bottom-left, #bottom-right { bottom: 14px; }
+  #bottom-left { width: min(28vw, 210px); }
+  #chat-wrap { bottom: 124px; }
+  #hud #killfeed { top: 64px; }
+}
+#objective:empty {display: none}
+#banner.show {top: 32%; z-index: 2; background: #101c26ed; padding: 10px 24px; border-left: 3px solid #efaa55}
