@@ -73,6 +73,7 @@ body { font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; col
 #score-table th { color: #9fc3ad; font-size: 12px; }
 #score-table .team-1 { color: #7fd0ff; } #score-table .team-2 { color: #ffab5e; }
 .sb-hint { margin-top: 18px; color: #7c9787; font-size: 12px; }
+#chat-close {display:none}
 #chat-wrap { position: absolute; left: 16px; bottom: 150px; width: 380px; max-width: 70vw; }
 #chat-log {
   display: flex; flex-direction: column; gap: 3px;
@@ -164,145 +165,6 @@ body {
 /* #hud 全局 pointer-events:none，以下可点击元素需重新开启 */
 #pause-btn, #room-code { pointer-events: auto; }
 
-/* 触控层需盖在 HUD（z-index:10）之上，否则暂停按钮等会抢走命中 */
-#touch-ui { position: absolute; inset: 0; pointer-events: none; z-index: 12; }
-#touch-ui .zone { position: absolute; pointer-events: auto; touch-action: none; -webkit-tap-highlight-color: transparent; }
-#look-zone { left: 0; right: 0; top: 0; bottom: 0; }
-
-/* 动态摇杆热区：屏幕左下 42%宽 × 55%高，热区内任意落点即摇杆原点。
- * 旧实现是固定 128px 圆，手指必须精准落进去，盲操常按空；
- * 且落点偏离圆心会立刻产生一个斜方向。热区足够大后可盲操起手。
- * 层级在 #look-zone 之后 → 同 z-index 下后出现的元素在上，摇杆优先拿到触摸。 */
-#joy-zone {
-  left: 0; bottom: 0;
-  width: 42%; height: 55%;
-  /* 必须透明且不吃事件以外的视觉：热区本身不可见，只有底座可见 */
-  background: transparent;
-}
-/* 底座：由 JS 用 translate 动态定位到手指落点，故 left/top 固定为 0。
- * 待机态回到左下角缩成提示圈（见 #joy-zone:not(.active)）。 */
-#joy-base {
-  position: absolute; left: 0; top: 0;
-  width: 128px; height: 128px; border-radius: 50%;
-  background: rgba(255,255,255,.08); border: 2px solid rgba(255,255,255,.22);
-  transition: opacity .12s ease, width .12s ease, height .12s ease;
-  pointer-events: none;
-}
-/* 待机：缩小成小提示圈，停在左下角（热区起点附近），提示"这里可以起手" */
-#joy-zone:not(.active) #joy-base {
-  left: max(24px, env(safe-area-inset-left));
-  bottom: max(30px, calc(env(safe-area-inset-bottom) + 14px));
-  top: auto;
-  width: 84px; height: 84px;
-  opacity: .45;
-}
-/* 激活：底座贴到手指落点，恢复全尺寸 */
-#joy-zone.active #joy-base { opacity: .9; }
-#joy-knob { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); width: 52px; height: 52px; border-radius: 50%; background: rgba(255,255,255,.28); pointer-events: none; }
-/* 核心触控簇：只放高频键（射击/跳/蹲/换弹/开镜/互动/切枪）。
- * 低频键（计分/聊天/商店/技能）已移到顶部操作条 —— 见 #touch-topbar。
- * 分频后按钮从 12 个减到 8 个，最远可及距离从 300px 降到 ~228px。 */
-#btn-cluster {
-  position: absolute;
-  right: max(12px, env(safe-area-inset-right));
-  bottom: max(26px, calc(env(safe-area-inset-bottom) + 10px));
-  width: 260px; height: 196px; pointer-events: none;
-  transform: scale(var(--btn-scale, 1));
-  transform-origin: bottom right;
-}
-.touch-btn { display: flex; align-items: center; justify-content: center; border-radius: 50%; border: 2px solid rgba(255,255,255,.55); color: #fff; font-size: 12px; text-shadow: 0 1px 3px #000; background: rgba(20,40,28,.55); }
-.btn-label { pointer-events: none; }
-/* 核心层（半径 <170px）：射击 / 跳 / 蹲 / 换弹 / 开镜 */
-/* 拇指弧线布局（从右下角向外）：
- *   fire 0/0 ｜ jump 84/0 ｜ crouch 146/0 ｜ grenade 84/62 ｜ reload 0/120 ｜ ads 64/120 ｜ use 128/120 ｜ switch 190/60
- * 任意按钮之间保证 ≥4px 间隙；最远的切枪距角 232px（≈横屏舒适上限），
- * 新增的"雷"放在拇指正上方（84/62），单手就能摸到。 */
-#fire-btn { width: 76px; height: 112px; border-radius: 38px; background: rgba(220,60,60,.5); border-color: rgba(255,120,120,.8); right: 0; bottom: 0; font-size: 16px; }
-#jump-btn { width: 58px; height: 58px; background: rgba(80,160,110,.45); right: 84px; bottom: 0; }
-#crouch-btn { width: 54px; height: 54px; background: rgba(150,110,60,.5); right: 146px; bottom: 0; }
-#grenade-btn { width: 54px; height: 54px; background: rgba(210,140,60,.55); right: 84px; bottom: 62px; }
-#reload-btn { width: 54px; height: 54px; background: rgba(150,110,60,.5); right: 0; bottom: 120px; }
-#ads-btn { width: 54px; height: 54px; background: rgba(80,120,180,.5); right: 64px; bottom: 120px; }
-#use-btn { width: 54px; height: 54px; background: rgba(230,190,80,.5); right: 128px; bottom: 120px; }
-#switch-btn { width: 52px; height: 52px; background: rgba(90,150,190,.5); right: 190px; bottom: 60px; }
-/* 切换态高亮：开镜 / 蹲下 是 toggle，按下后需保持可见状态 */
-.touch-btn.pressed { transform: scale(0.9); filter: brightness(1.45); }
-.touch-btn.active {
-  border-color: #9fe6b6; background: rgba(80,160,110,.72);
-  box-shadow: 0 0 10px rgba(120,255,170,.45); filter: brightness(1.2);
-}
-/* 摇杆推满疾跑：边框变色提示已在疾跑 */
-#joy-base.sprinting { border-color: rgba(150,255,190,.85); box-shadow: 0 0 14px rgba(120,255,170,.4); }
-/* 禁用态：丧尸只有尸爪，切枪键置灰（JS 侧同时屏蔽 pointer-events） */
-.touch-btn.disabled { opacity: .32; filter: grayscale(1); }
-
-/* 顶部操作条：低频键（全屏/计分/聊天/商店/技能），竖排贴右上角，
- * 与 #pause-btn 同侧但下移，避开状态栏与 HUD 顶栏。 */
-#touch-topbar {
-  position: absolute;
-  right: max(10px, env(safe-area-inset-right));
-  top: max(58px, calc(env(safe-area-inset-top) + 50px));
-  display: flex; flex-direction: column; gap: 8px;
-  pointer-events: none;
-}
-/* 顶栏按钮必须抵消基础规则 `#touch-ui .zone { position: absolute }`，
- * 否则全部塌陷到容器原点互相重叠（elementFromPoint 只会命中最后一个）。
- * 用同特异性的 `#touch-ui .top-btn` 覆盖，改回 static 参与 flex 排布。 */
-#touch-ui .top-btn {
-  position: static;
-  width: 50px; height: 50px; font-size: 11px; background: rgba(16,32,24,.62);
-}
-#score-btn { background: rgba(140,140,190,.55); }
-#chat-btn { background: rgba(90,180,150,.55); }
-#shop-btn { background: rgba(255,200,80,.6); }
-#skill-btn { background: rgba(190,110,255,.6); }
-#fullscreen-btn { background: rgba(120,140,160,.55); font-size: 18px; }
-#skill-btn.hidden { display: none; }
-
-/* 横屏建议：仅竖屏显示，点击 × 可关闭，不阻塞游玩 */
-#rotate-hint {
-  position: absolute; left: 50%; transform: translateX(-50%);
-  top: max(10px, env(safe-area-inset-top));
-  background: rgba(10,24,16,.86); border: 1px solid rgba(150,255,190,.35);
-  color: #cfeadb; font-size: 12px; padding: 6px 14px; border-radius: 20px;
-  pointer-events: auto; white-space: nowrap; z-index: 6;
-}
-#rotate-hint b { color: #9fe6b6; margin-left: 8px; font-size: 15px; }
-/* 暂停时禁用触控层：让暂停面板/退出按钮可点击（look-zone 默认盖住整屏） */
-#touch-ui.touch-disabled .zone { pointer-events: none; }
-
-/* 移动端聊天输入框移到屏幕顶部，避免被虚拟键盘遮挡 */
-#chat-wrap.mobile-open { top: max(10px, env(safe-area-inset-top)); bottom: auto; left: 50%; transform: translateX(-50%); width: 92vw; max-width: 92vw; }
-
-/* 触屏为主设备：HUD 血量/弹药抬到触控区上方，避免被手指遮挡 */
-@media (hover: none) and (pointer: coarse) {
-  #bottom-left { bottom: 170px; left: 14px; width: 190px; }
-  #bottom-right { bottom: 244px; right: 14px; }
-  #chat-wrap { bottom: 300px; }
-}
-
-/* 竖屏（窄屏）：核心簇与摇杆会撞车，需按宽度单独收窄。
- * 摇杆已改为动态（底座由 JS 用 translate 定位），故此处只调待机提示圈尺寸，
- * 不能改 #joy-base 的 left/bottom —— 那会与 JS 的 translate 打架。 */
-@media (max-width: 560px) and (orientation: portrait) {
-  #joy-zone:not(.active) #joy-base {
-    left: max(16px, env(safe-area-inset-left));
-    bottom: max(24px, calc(env(safe-area-inset-bottom) + 12px));
-    width: 76px; height: 76px;
-  }
-  #joy-knob { width: 44px; height: 44px; }
-  #btn-cluster {
-    width: 260px; height: 196px;
-    transform: scale(calc(var(--btn-scale, 1) * 0.7));
-    transform-origin: bottom right;
-  }
-  #touch-topbar { transform: scale(0.85); transform-origin: top right; }
-  /* 竖屏纵向空间充裕，HUD 无需抬得太高 */
-  #bottom-left { bottom: 148px; left: 12px; width: 170px; }
-  #bottom-right { bottom: 214px; right: 12px; }
-  #chat-wrap { bottom: 260px; }
-}
-
 /* 窄屏（竖屏手机）：压缩顶栏与记分板 */
 @media (max-width: 560px) {
   #topbar { gap: 10px; padding: 5px 12px; font-size: 13px; top: max(8px, env(safe-area-inset-top)); max-width: calc(100vw - 16px); }
@@ -323,42 +185,6 @@ body {
   #dead-msg { font-size: 20px; }
 }
 
-/* 横屏且不高的设备：顶部操作条必须横排，否则竖排 4 个按钮会压住右上角击杀播报 */
-@media (orientation: landscape) and (max-height: 620px) {
-  #touch-topbar {
-    flex-direction: row;
-    top: max(52px, calc(env(safe-area-inset-top) + 44px));
-    right: max(8px, env(safe-area-inset-right));
-    transform: scale(0.78); transform-origin: top right;
-  }
-  #touch-ui .top-btn { width: 46px; height: 46px; font-size: 10px; }
-  /* 击杀播报让开顶栏（54~88）与武器槽（124~158），落在两者下方 */
-  /* 横屏 390 高的可用竖向空间只有 158~233 这一段，播报最多放 3 条，超出裁掉最旧的 */
-  #hud #killfeed { top: 162px; width: 168px; max-height: 72px; overflow: hidden; }
-  #hud #killfeed .kf { font-size: 11px; padding: 1px 6px; }
-}
-
-/* 矮屏（横屏手机）：缩小触控区与 HUD，避免左右重叠 */
-@media (max-height: 500px) {
-  #btn-cluster { transform: scale(calc(var(--btn-scale, 1) * 0.8)); transform-origin: bottom right; }
-  /* 摇杆底座由 JS translate 定位，不能再挂 transform: scale()（会覆盖 JS 的位移）。
-   * 改用待机圈尺寸 + knob 尺寸来控制矮屏占位。 */
-  #joy-zone.active #joy-base { width: 104px; height: 104px; }
-  #joy-zone:not(.active) #joy-base { width: 68px; height: 68px; }
-  #bottom-left { bottom: 156px; left: 14px; }
-  #bottom-right { bottom: 232px; right: 14px; }
-  #chat-wrap { bottom: 280px; }
-  #hud #killfeed { top: 162px; width: 168px; max-height: 72px; overflow: hidden; }
-  /* 矮屏下顶部操作条改横排。必须避开 #pause-btn（top:8 right:8, 40x40），
-   * 否则暂停按钮会盖住整排低频键 —— 故整体下移到暂停按钮下方。 */
-  #touch-topbar {
-    flex-direction: row;
-    top: max(54px, calc(env(safe-area-inset-top) + 46px));
-    right: max(8px, env(safe-area-inset-right));
-    transform: scale(0.78); transform-origin: top right;
-  }
-  #touch-ui .top-btn { width: 44px; height: 44px; font-size: 10px; }
-}
 
 #use-progress { position: absolute; left: 50%; bottom: 30%; transform: translateX(-50%); width: 280px; text-align: center; }
 #use-progress-label { font-size: 14px; color: #ffe08a; text-shadow: 0 1px 4px #000; margin-bottom: 6px; }
@@ -449,10 +275,6 @@ body {
 .mod-chip input{accent-color:#38e0b0;width:13px;height:13px;margin:0}
 .mod-chip em{font-style:normal;font-size:10px;opacity:.7;padding-left:2px}
 #settings .panel{max-height:88dvh;overflow-y:auto;-webkit-overflow-scrolling:touch}
-.touch-ui,.touch-controls,[id^="touch-"]{opacity:var(--btn-opacity,0.9)}
-body.touch-lefthand .touch-joy,body.touch-lefthand #touch-joy{left:auto !important;right:16px !important}
-body.touch-lefthand .touch-btns,body.touch-lefthand #touch-btns{right:auto !important;left:16px !important}
-
 /* REFORGED — match setup and combat typography */
 #menu {
   background-color:#0b141e; background-image:linear-gradient(#21334366 1px,transparent 1px),linear-gradient(90deg,#21334366 1px,transparent 1px);background-size:36px 36px;
@@ -485,14 +307,6 @@ body.touch-lefthand .touch-btns,body.touch-lefthand #touch-btns{right:auto !impo
   #menu .menu-row:has(#relay-select),#menu .menu-row:has(#room-input) {grid-column:1/-1}
   #hint {display:none}
 }
-@media (pointer:coarse) {
-  #rotate-hint {top:calc(104px + env(safe-area-inset-top))}
-  #mods-hud {top:58px;left:12px;right:auto}
-  .mod-panel {min-width:98px;padding:4px;font-size:10px}
-  .mod-panel .mp-title,.mod-panel .mp-hint {display:none}
-  #chat-log {max-width:36vw}
-}
-@media (pointer:coarse) and (orientation:portrait) { #mods-hud {top:155px} }
 @media (max-height:620px) and (min-width:590px) {
   #menu .menu-inner {padding:12px 20px;gap:7px 16px}
   .menu-row {gap:2px}
