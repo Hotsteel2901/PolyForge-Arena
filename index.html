@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+  <link rel="icon" href="./cover.webp">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#0d1a12">
@@ -208,7 +209,8 @@
     <div id="toast" class="hidden"></div>
   </div>
   <!-- VibeHub SDK：必须用绝对地址（游戏页面在 vibeapps 域，相对路径会 404） -->
-  <script src="https://vibe.lumigrav.space/sdk/v3/vibehub.js"></script>
+  <script src="./vendor/relay-worker.js"></script>
+  <script src="./vendor/vibehub.js"></script>
   <script type="module" src="./js/main.js"></script>
 </body>
 </html>

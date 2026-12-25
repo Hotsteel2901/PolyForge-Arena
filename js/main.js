@@ -1,3 +1,4 @@
+import { cycleAction } from './fabrication.js';
 // 主循环（VibeHub 版）：登录、加入房间、本地预测、插值渲染、事件接线、菜单/设置。
 // 同步模型：state-sync（房主权威）。房主本 tab 跑 30Hz 权威模拟并广播 20Hz 快照，
 // 所有客户端（含房主本人）走同一套状态/事件消息渲染。
@@ -536,6 +537,7 @@ function openMobileChat() {
 }
 
 function backToMenu() {
+  state.snap = null;
   state.connected = false;
   state.inGame = false;
   input.active = false;
@@ -882,16 +884,13 @@ function wireEvents() {
   });
   net.on('reloading', (msg) => {
     // 换弹动画/音效都以该武器真实 reloadTime 为时长，动画与服务器逻辑同步收尾
+    if (!state.self.alive || msg.weapon !== state.selfWeaponId) return;
     const def = weaponDef(msg?.weapon || state.selfWeaponId) || {};
     const dur = def.reloadTime || 1.8;
     sfx.reload(def.sound || 'rifle', dur);
-    state.self.reloadAnim = { t: 0, dur: Math.max(0.4, dur) };
-    // 弹匣掉落：从枪身位置往右下掉，是第一人称"真的在换弹"的关键细节
-    if (state.viewmodel && !def.melee && !def.projectile) {
-      const wp = state.viewmodel.localToWorld(new THREE.Vector3(0, -0.16, 0.06));
-      effects.magDrop(wp);
-    }
+    state.self.reloadAnim = { t: 0, empty: msg.empty ?? !state.self.ammo, dur: Math.max(0.4, dur) };
   });
+  net.on('reloaded', () => { state.self.reloadAnim = null; });
   net.on('use_progress', (msg) => {
     hud.showUseProgress(msg.action, msg.progress);
     const step = Math.floor(msg.progress * 10);
@@ -1004,6 +1003,10 @@ function remoteShotSound(snd, id) {
 
 // ---------------- 快照与插值 ----------------
 function handleState(msg) {
+  if (!Array.isArray(msg.p) || msg.p.length>64 || !Number.isFinite(msg.t) || !msg.r) return;
+  if (msg.p.some(e=>!e || ![e.x,e.y,e.z,e.ya,e.pi].every(Number.isFinite))) return;
+  if (state.snap && (msg.r.rn < state.snap.r.rn ||
+      (msg.r.rn === state.snap.r.rn && msg.t < state.snap.t))) return;
   state.lastStateAt = performance.now();
   state.round = msg.r;
   state.snap = msg; // 供记分板读取（含全部玩家击杀/死亡/得分）
@@ -1253,6 +1256,7 @@ function rebuildViewmodel(id) {
     state.viewmodels[key] = vm;
   }
   for (const [k, v] of Object.entries(state.viewmodels)) v.visible = k === key;
+  state.drawAt = performance.now();
   state.viewmodel = vm;
   state.vmKick = 0;
   state.vmSwing = 0;
@@ -1580,6 +1584,7 @@ function updateViewmodelAnim(s, vm, dt, adsT, active, scoped, frame) {
 
   // ---- 换弹动画 ----
   let reloadPose = null;
+  if (!s.alive) s.reloadAnim = null;
   const rl = s.reloadAnim;
   if (rl && rl.t < rl.dur) {
     rl.t += dt;
@@ -1591,18 +1596,19 @@ function updateViewmodelAnim(s, vm, dt, adsT, active, scoped, frame) {
     const shake = p > 0.3 && p < 0.78 ? Math.sin(p * 46) * (1 - Math.abs(p - 0.54) / 0.24) : 0;
     reloadPose = {
       px: -0.06 * down,
-      py: -0.20 * down + shake * 0.012,
-      pz: 0.10 * down,
-      rx: 0.62 * down,
+      py: 0.088 * down + shake * 0.012,
+      pz: -0.028 * down,
+      rx: -0.14 * down,
       ry: -0.30 * down,
-      rz: 0.26 * down + shake * 0.05,
+      rz: -0.55 * down + shake * 0.05,
     };
     if (rl.t >= rl.dur) s.reloadAnim = null;
   }
 
+  cycleAction(vm, rl ? rl.t / rl.dur : 0, state.vmKick, rl?.empty);
   // ---- 合成位姿：基础 + 开镜插值 ----
   const baseX = 0.24 + Math.sin(ph * 0.5) * 0.006;
-  const baseY = -0.22;
+  const baseY = -0.205 + Math.sin(performance.now()*.0025)*.002;
   const baseZ = state.vmBaseZ ?? -0.5;
   let nX = baseX + bobX + state.vmKick * 0.006;
   let nY = baseY + bobY - state.vmKick * 0.04;
@@ -1610,6 +1616,17 @@ function updateViewmodelAnim(s, vm, dt, adsT, active, scoped, frame) {
   let rotX = state.vmKick * 0.1;
   let rotY = 0;
   let rotZ = bobRoll;
+  const turn = s.yaw - (state.previousYaw ?? s.yaw);
+  state.previousYaw = s.yaw;
+  state.sway = THREE.MathUtils.damp(state.sway || 0, clamp(Math.sin(turn)/Math.max(dt,.001),-4,4),12,dt);
+  rotY += state.sway * .018;
+  const run = frame.s && movingNow && !frame.fire && !rl ? 1 : 0;
+  state.runPose = THREE.MathUtils.damp(state.runPose || 0,run,9,dt);
+  rotZ -= .22 * state.runPose;
+  nY -= .04 * state.runPose;
+  const raise = 1-THREE.MathUtils.smoothstep(performance.now()-state.drawAt,0,def.id==='bruiser'?340:210);
+  nY -= .18 * raise;
+  rotX -= .42 * raise;
 
   if (swingPose) {
     // 近战挥砍幅度不受开镜插值影响（近战不参与开镜）

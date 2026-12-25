@@ -1,6 +1,7 @@
 // 程序化精细建模（Ultra Edition）：角色（已彻底纠正面朝为 -Z）、高精细第一人称枪械、
 // 战术爪刃匕首、修复并重做的双持异变尸爪、精细化地图道具与补给箱。零外部资产。
 
+import { shell, tube, batch } from './fabrication.js';
 import * as THREE from 'three';
 
 const matCache = new Map();
@@ -50,6 +51,7 @@ export function buildPlayer({ zombie = false, team = 1 } = {}) {
   const metalMat = mat(0x5d6875, { metalness: 0.5, roughness: 0.4 });
   const parts = {};
 
+  const B = shell;
   const legGeo = { thigh: B(0.165, 0.42, 0.185), shin: B(0.145, 0.38, 0.165), boot: B(0.165, 0.125, 0.27) };
   for (const [side, key] of [[-1, 'legL'], [1, 'legR']]) {
     const leg = new THREE.Group();
@@ -112,6 +114,15 @@ export function buildPlayer({ zombie = false, team = 1 } = {}) {
     add(head, B(0.04, 0.055, 0.11), mat(trim, { emissive: trim, emissiveIntensity: 1.4 }), 0.165, 0.16, 0);
     add(head, B(0.04, 0.055, 0.11), mat(trim, { emissive: trim, emissiveIntensity: 1.4 }), -0.165, 0.16, 0);
     add(head, B(0.07, 0.04, 0.045), metalMat, 0, 0.24, 0.15);
+  }
+  for (const side of [-1,1]) {
+    add(head,C(.052,.048,.042,18),metalMat,side*.154,.105,-.02,0,0,Math.PI/2);
+    add(head,tube([[side*.15,.098,.01],[side*.118,.028,.099],[side*.044,.021,.166]],.012),mat(dark),0,0,0);
+    if (zombie) add(head,new THREE.ConeGeometry(.031,.135,8),mat(0xc4bb91),side*.118,.248,-.04,-.68,0,-side*.6);
+  }
+  if (!zombie) {
+    add(head,shell(.136,.095,.076),mat(dark),0,.044,.154);
+    for(let j=-1;j<=1;j++) add(head,shell(.08,.008,.012),metalMat,0,.042+j*.018,.192);
   }
   rig.add(head);
   parts.head = head;
@@ -177,6 +188,7 @@ export function buildPlayer({ zombie = false, team = 1 } = {}) {
   root.traverse((o) => {
     if (o.isMesh) o.castShadow = true;
   });
+  batch(rig);
   root.userData.parts = parts;
   root.userData.zombie = zombie;
   return root;
@@ -185,6 +197,9 @@ export function buildPlayer({ zombie = false, team = 1 } = {}) {
 // ---------------- 第一人称极致精细枪械 / 匕首 / 双持异变尸爪 ----------------
 export function buildViewmodel(id) {
   const g = new THREE.Group();
+  const B = (w,h,d) => Math.min(w,h,d) >= .012 ? shell(w,h,d) : new THREE.BoxGeometry(w,h,d);
+  const C = (a,b,h,n=12) => new THREE.CylinderGeometry(a,b,h,Math.max(n,24));
+  const magazine = new THREE.Group(), action = new THREE.Group();
   const metal = mat(0x768290, { metalness: 0.48, roughness: 0.38 });
   const gunmetal = mat(0x4c5664, { metalness: 0.52, roughness: 0.36 });
   const dark = mat(0x2a313a, { metalness: 0.32, roughness: 0.56 });
@@ -213,10 +228,10 @@ export function buildViewmodel(id) {
   switch (id) {
     case 'k9': {
       // K9 战术微声手枪：双色套筒 + 消音器 + 底部战术激光 + 氚光机械瞄具
-      add(g, B(0.068, 0.088, 0.25), metal, 0, 0.015, -0.01);
+      add(action, B(0.068, 0.088, 0.25), metal, 0, 0.015, -0.01);
       add(g, B(0.062, 0.042, 0.24), polymer, 0, -0.035, 0.0);
       // 抛壳窗与防滑锯齿
-      add(g, B(0.072, 0.032, 0.065), dark, 0.003, 0.028, 0.0);
+      add(action, B(0.072, 0.032, 0.065), dark, 0.003, 0.028, 0.0);
       // 战术消音管
       add(g, C(0.022, 0.022, 0.19, 12), dark, 0, 0.024, -0.22, Math.PI / 2, 0, 0);
       add(g, C(0.025, 0.025, 0.018, 12), gunmetal, 0, 0.024, -0.14, Math.PI / 2, 0, 0);
@@ -225,10 +240,10 @@ export function buildViewmodel(id) {
       add(g, C(0.008, 0.008, 0.012, 8), redDot, 0, -0.055, -0.135, Math.PI / 2, 0, 0);
       // 握把 + 延长弹匣底板
       add(g, B(0.058, 0.145, 0.064), grip, 0, -0.115, 0.065, 0.22);
-      add(g, B(0.054, 0.026, 0.07), gunmetal, 0, -0.19, 0.085, 0.22);
+      add(magazine, B(0.054, 0.026, 0.07), gunmetal, 0, -0.19, 0.085, 0.22);
       // 三点氚光瞄具
-      add(g, B(0.012, 0.018, 0.016), greenDot, -0.018, 0.068, 0.095);
-      add(g, B(0.012, 0.018, 0.016), greenDot, 0.018, 0.068, 0.095);
+      add(action, B(0.012, 0.018, 0.016), greenDot, -0.018, 0.068, 0.095);
+      add(action, B(0.012, 0.018, 0.016), greenDot, 0.018, 0.068, 0.095);
       add(g, B(0.01, 0.02, 0.014), redDot, 0, 0.068, -0.12);
       muzzle.position.set(0, 0.024, -0.33);
       break;
@@ -243,8 +258,8 @@ export function buildViewmodel(id) {
       add(g, C(0.020, 0.020, 0.16, 10), dark, 0, 0.018, -0.36, Math.PI / 2, 0, 0);
       add(g, C(0.026, 0.024, 0.05, 10), metal, 0, 0.018, -0.44, Math.PI / 2, 0, 0);
       // 倾斜加长弹匣 + 握把 + 折叠托
-      add(g, B(0.052, 0.22, 0.056), dark, 0, -0.14, -0.07, -0.22);
-      add(g, B(0.056, 0.022, 0.062), accent, 0, -0.245, -0.095, -0.22);
+      add(magazine, B(0.052, 0.22, 0.056), dark, 0, -0.14, -0.07, -0.22);
+      add(magazine, B(0.056, 0.022, 0.062), accent, 0, -0.245, -0.095, -0.22);
       add(g, B(0.062, 0.155, 0.064), grip, 0, -0.115, 0.115, 0.2);
       add(g, B(0.05, 0.09, 0.14), polymer, 0, -0.02, 0.22);
       // 顶部导轨 + 反射式红点镜
@@ -267,9 +282,9 @@ export function buildViewmodel(id) {
       add(g, C(0.019, 0.019, 0.24, 10), gunmetal, 0, 0.024, -0.46, Math.PI / 2, 0, 0);
       add(g, C(0.026, 0.022, 0.055, 8), dark, 0, 0.024, -0.58, Math.PI / 2, 0, 0);
       // 分段弯弹匣
-      add(g, B(0.054, 0.13, 0.075), dark, 0, -0.10, -0.09, 0.12);
-      add(g, B(0.052, 0.11, 0.072), dark, 0, -0.20, -0.115, 0.28);
-      add(g, B(0.056, 0.018, 0.076), accent, 0, -0.25, -0.132, 0.28);
+      add(magazine, B(0.054, 0.13, 0.075), dark, 0, -0.10, -0.09, 0.12);
+      add(magazine, B(0.052, 0.11, 0.072), dark, 0, -0.20, -0.115, 0.28);
+      add(magazine, B(0.056, 0.018, 0.076), accent, 0, -0.25, -0.132, 0.28);
       // 手枪握把 + 前斜握把 + 伸缩托
       add(g, B(0.062, 0.155, 0.068), grip, 0, -0.115, 0.115, 0.22);
       add(g, B(0.048, 0.09, 0.048), polymer, 0, -0.065, -0.24, -0.32);
@@ -325,9 +340,9 @@ export function buildViewmodel(id) {
       add(g, C(0.03, 0.03, 0.008, 12), mat(0x70c8ff, { emissive: 0x1a5a8a, emissiveIntensity: 0.7 }), 0, 0.13, 0.15, Math.PI / 2, 0, 0);
       add(g, C(0.012, 0.012, 0.028, 8), metal, 0, 0.162, -0.02);
       // 右侧拉机柄 + 大口径弹匣 + 握把
-      add(g, C(0.008, 0.008, 0.06, 8), metal, 0.065, 0.02, 0.06, 0, 0, Math.PI / 2);
-      add(g, new THREE.SphereGeometry(0.016, 8, 8), dark, 0.095, 0.02, 0.06);
-      add(g, B(0.06, 0.13, 0.095), dark, 0, -0.10, -0.06);
+      add(action, C(0.008, 0.008, 0.06, 8), metal, 0.065, 0.02, 0.06, 0, 0, Math.PI / 2);
+      add(action, new THREE.SphereGeometry(0.016, 8, 8), dark, 0.095, 0.02, 0.06);
+      add(magazine, B(0.06, 0.13, 0.095), dark, 0, -0.10, -0.06);
       add(g, B(0.062, 0.155, 0.068), grip, 0, -0.115, 0.13, 0.2);
       muzzle.position.set(0, 0.032, -0.82);
       break;
@@ -340,9 +355,9 @@ export function buildViewmodel(id) {
       add(g, C(0.024, 0.024, 0.34, 12), dark, 0, 0.038, -0.44, Math.PI / 2, 0, 0);
       add(g, C(0.032, 0.032, 0.18, 12), metal, 0, 0.038, -0.34, Math.PI / 2, 0, 0);
       // 120发双侧大型战术弹鼓 + 黄铜弹链
-      add(g, C(0.078, 0.078, 0.11, 16), mat(0x525c42, { roughness: 0.6 }), 0, -0.095, -0.05, Math.PI / 2, 0, 0);
+      add(magazine, C(0.078, 0.078, 0.11, 16), mat(0x525c42, { roughness: 0.6 }), 0, -0.095, -0.05, Math.PI / 2, 0, 0);
       const brass = mat(0xd8a83a, { metalness: 0.72, roughness: 0.28 });
-      for (let i = 0; i < 4; i++) add(g, C(0.008, 0.008, 0.045, 6), brass, -0.058, -0.015 - i * 0.018, -0.04, 0, 0, Math.PI / 2);
+      for (let i = 0; i < 4; i++) add(magazine, C(0.008, 0.008, 0.045, 6), brass, -0.058, -0.015 - i * 0.018, -0.04, 0, 0, Math.PI / 2);
       // 顶部战术提把 + 全息准镜
       add(g, B(0.032, 0.02, 0.18), dark, 0, 0.135, -0.08);
       add(g, B(0.024, 0.05, 0.024), dark, 0, 0.11, -0.15);
@@ -412,6 +427,7 @@ export function buildViewmodel(id) {
         add(hg, B(0.105, 0.098, 0.06), mat(0x22261e, { roughness: 0.92 }), 0, -0.02, 0.22);
         add(hg, B(0.018, 0.018, 0.20), bioGlow, side * 0.025, 0.032, 0.11);
         add(hg, B(0.014, 0.014, 0.16), bioGlow, -side * 0.025, 0.028, 0.08);
+        for(let i=-1;i<=1;i++) add(hg,tube([[i*.022,.023,.18],[i*.028,.035,.055],[i*.03,.025,-.043],[i*.041,.012,-.115]],.009),flesh,0,0,0);
         // 畸变手掌 + 骨质指节隆起
         add(hg, B(0.125, 0.085, 0.13), flesh, 0, 0.0, -0.01);
         // 4 根弧形向前伸展的锋利骨刃（Cone 默认指 +Y，旋转 rx = -Math.PI/2 严格朝前 -Z！）
@@ -444,7 +460,7 @@ export function buildViewmodel(id) {
       add(g, C(0.022, 0.022, 0.28, 12), mat(0xc8f0ff), 0, 0.024, -0.42, Math.PI / 2, 0, 0);
       add(g, C(0.036, 0.036, 0.14, 12), core, 0, 0.068, -0.05, Math.PI / 2, 0, 0);
       add(g, B(0.065, 0.16, 0.068), grip, 0, -0.12, 0.11, 0.2);
-      add(g, B(0.055, 0.15, 0.06), dark, 0, -0.11, -0.10, 0.15);
+      add(magazine, B(0.055, 0.15, 0.06), dark, 0, -0.11, -0.10, 0.15);
       muzzle.position.set(0, 0.024, -0.58);
       break;
     }
@@ -470,7 +486,7 @@ export function buildViewmodel(id) {
       add(g, B(0.056, 0.046, 0.20), cyanGlow, 0, 0.072, -0.22);
       add(g, new THREE.TorusGeometry(0.026, 0.008, 8, 12), cyanGlow, 0, 0.03, -0.46);
       add(g, B(0.065, 0.155, 0.068), grip, 0, -0.12, 0.11, 0.2);
-      add(g, B(0.055, 0.15, 0.06), dark, 0, -0.12, -0.11, 0.15);
+      add(magazine, B(0.055, 0.15, 0.06), dark, 0, -0.12, -0.11, 0.15);
       muzzle.position.set(0, 0.03, -0.60);
       break;
     }
@@ -490,6 +506,44 @@ export function buildViewmodel(id) {
       add(g, B(0.08, 0.12, 0.3), dark, 0, 0, 0);
   }
 
+  const widths = {k9:.034,vx9:.041,arc17:.042,warden:.0475,longshot:.041,bruiser:.0525,
+    cryo_gun:.043,railgun:.0475,energy_rifle:.044,plasma_shotgun:.0525};
+  const width = widths[id];
+  if (width) {
+    const pistol = id === 'k9';
+    const power = ['railgun','cryo_gun','energy_rifle','plasma_shotgun'].includes(id);
+    const gripZ = HAND_POS[id].grip[2];
+    if (pistol) add(magazine,B(.044,.12,.047),dark,0,-.129,.072,.22);
+    if (!magazine.children.length) {
+      // Replaceable shell cassette or induction cell.
+      add(magazine,C(.043,.041,.13),gunmetal,0,-.109,-.085);
+      for (let j=0;j<3;j++) add(magazine,C(.045,.045,.009),power?cyanGlow:accent,0,-.103-j*.028,-.085);
+    }
+    const center = new THREE.Box3().setFromObject(magazine).getCenter(new THREE.Vector3());
+    magazine.userData.grasp = center.add(new THREE.Vector3(-.041,-.032,0));
+    g.add(action,magazine);
+    Object.assign(g.userData,{action,magazine});
+    add(g,tube([[0,-.047,gripZ-.105],[0,-.091,gripZ-.092],[0,-.096,gripZ-.044],[0,-.053,gripZ-.019]],.006),dark,0,0,0);
+    add(g,tube([[0,-.042,gripZ-.063],[0,-.067,gripZ-.054],[0,-.081,gripZ-.062]],.005),metal,0,0,0);
+    for(const side of [-1,1]) {
+      const mount = pistol ? action : g;
+      const x=side*width;
+      add(mount,B(.009,.041,pistol?.097:.19),dark,x,.024,pistol?.044:.018);
+      for(let j=0;j<5;j++) add(mount,B(.007,.032,.009),metal,x+side*.005,.025,.083-j*.015,-.31);
+      for(const z of [-.059,.101]) add(mount,C(.007,.007,.009,6),metal,x,.003,z,0,0,Math.PI/2);
+      if(!pistol) add(action,B(.012,.014,.092),power?cyanGlow:accent,x+side*.006,.026,-.024);
+      if(power) add(g,tube([[x,.045,.105],[x*1.36,.081,.04],[x*1.36,.082,-.136],[x*.72,.042,-.24]],.007),id==='railgun'?accent:cyanGlow,0,0,0);
+    }
+    if(id==='arc17'||id==='longshot'||id==='railgun'){
+      const y=id==='arc17'?.124:id==='longshot'?.13:.12;
+      const z=id==='arc17'?.106:id==='longshot'?.156:.111;
+      const profile=[[.025,0],[.033,0],[.037,.009],[.037,.026],[.032,.032],[.026,.032],[.025,0]];
+      add(g,new THREE.LatheGeometry(profile.map(p=>new THREE.Vector2(...p)),32),gunmetal,0,y,z,Math.PI/2);
+      add(g,C(.026,.026,.005),mat(0x14324a,{metalness:.67,roughness:.16}),0,y,z+.006,Math.PI/2);
+      for(const dz of [.009,.022]) add(g,new THREE.TorusGeometry(.037,.002,6,32),dark,0,y,z+dz);
+      add(g,C(.004,.004,.002),greenDot,0,y,z+.01,Math.PI/2);
+    }
+  }
   // 尸爪严禁套人类手套！
   if (id !== 'zclaw') addHands(g, id);
   g.add(muzzle);
@@ -514,6 +568,7 @@ export function buildViewmodel(id) {
     }
     o.material = m;
   });
+  batch(g);
   g.userData.muzzle = muzzle;
   return g;
 }
@@ -535,18 +590,33 @@ const HAND_POS = {
 
 export function addHands(g, id) {
   const pos = HAND_POS[id] || { grip: [0, -0.12, 0.1], fore: null };
-  const skin = mat(0xd8a06a, { roughness: 0.85 });
-  const glove = mat(0x283038, { roughness: 0.82 });
-  const knuckle = mat(0x181e24, { metalness: 0.35, roughness: 0.5 });
-
-  const [gx, gy, gz] = pos.grip;
-  add(g, B(0.064, 0.072, 0.088), glove, gx, gy + 0.004, gz, 0.15);
-  add(g, B(0.066, 0.020, 0.036), knuckle, gx, gy + 0.032, gz - 0.02, 0.15);
-  add(g, B(0.046, 0.040, 0.048), skin, gx - 0.028, gy + 0.028, gz - 0.01);
-  if (pos.fore) {
-    const [fx, fy, fz] = pos.fore;
-    add(g, B(0.062, 0.058, 0.082), glove, fx, fy, fz, 0.1);
-    add(g, B(0.044, 0.038, 0.046), skin, fx + 0.028, fy + 0.024, fz + 0.012);
+  const fabric = mat(0x303b44,{roughness:.92});
+  const guard = mat(0x141d25,{roughness:.55});
+  const seam = mat(0x996239,{roughness:.74});
+  for(const side of [1,-1]){
+    if(side<0 && !pos.fore) continue;
+    const hand=new THREE.Group();
+    hand.position.fromArray(side>0?pos.grip:pos.fore);
+    hand.position.x+=side*.024;
+    hand.userData.home=hand.position.clone();
+    if(side<0) g.userData.support=hand;
+    g.add(hand);
+    add(hand,shell(.058,.092,.082),fabric,0,0,0,.14);
+    const wrist=new THREE.Vector3(side*.11,-.115,.32);
+    const sleeve=add(hand,new THREE.CylinderGeometry(.046,.067,wrist.length(),16),fabric,...wrist.clone().multiplyScalar(.5).toArray());
+    sleeve.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),wrist.clone().normalize().negate());
+    for(const [t,r,h,m] of [[.2,.054,.044,guard],[.26,.055,.009,seam],[.36,.058,.014,guard]]){
+      const cuff=add(hand,new THREE.CylinderGeometry(r,r,h,18),m,...wrist.clone().multiplyScalar(t).toArray());
+      cuff.quaternion.copy(sleeve.quaternion);
+    }
+    for(let i=0;i<4;i++){
+      const y=.033-i*.021;
+      const tip=i===0 && side>0 && pos.fore?-.068:-.027;
+      add(hand,tube([[side*.012,y,-.022],[side*.006,y,-.044],[-side*.033,y,-.052],[-side*(.063-i*.003),y-.004,tip]],.0105,9),fabric,0,0,0);
+      add(hand,new THREE.SphereGeometry(.012,10,7),guard,side*.017,y,-.034);
+    }
+    add(hand,tube([[0,.023,.022],[-side*.025,.047,.014],[-side*.055,.049,-.014],[-side*.061,.034,-.028]],.014),fabric,0,0,0);
+    add(hand,shell(.012,.067,.048),guard,side*.027,0,.002,.12);
   }
 }
 

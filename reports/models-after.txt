@@ -1,0 +1,15 @@
+k9 5704 17
+vx9 6412 18
+arc17 7628 18
+warden 7360 18
+longshot 7752 19
+bruiser 6088 14
+fang 3484 8
+thunder 2796 8
+zclaw 3896 12
+cryo_gun 5752 15
+railgun 8280 17
+energy_rifle 5940 14
+plasma_shotgun 6300 15
+human 5102 34
+zombie 4428 38
