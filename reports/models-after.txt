@@ -11,5 +11,8 @@ cryo_gun 5752 15
 railgun 8280 17
 energy_rifle 5940 14
 plasma_shotgun 6300 15
-human 5102 34
-zombie 4428 38
+human 5710 34
+zombie 5036 38
+king 5538 40
+hunter 5710 34
+servant 5036 38

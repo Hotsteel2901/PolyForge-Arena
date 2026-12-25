@@ -1,1 +1,20 @@
-{"private":true,"type":"module","scripts":{"test":"node --test tests/*.test.js","sim":"node tests/sim.mjs","models":"node tests/models.mjs","browser":"node tests/browser.mjs"},"devDependencies":{"playwright-core":"^1.56.0","eslint":"^10.0.0","globals":"^17.0.0"}}
+{
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "sim": "node tests/sim.mjs",
+    "models": "node tests/models.mjs",
+    "browser": "node tests/browser.mjs",
+    "combat": "node tests/combat.mjs",
+    "gallery": "node tests/gallery.mjs",
+    "session": "node tests/session.mjs",
+    "bench": "node tests/bench.mjs",
+    "lint": "eslint js host shared mods tests"
+  },
+  "devDependencies": {
+    "eslint": "^10.0.0",
+    "globals": "^17.0.0",
+    "playwright-core": "^1.56.0"
+  }
+}
