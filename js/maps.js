@@ -86,7 +86,7 @@ function wallTexture(map) {
   return tex;
 }
 
-export function buildMapMesh(map) {
+export function buildMapMesh(map, mode = "defusal") {
   const group = new THREE.Group();
   group.userData.mapId = map.id;
 
@@ -160,7 +160,7 @@ export function buildMapMesh(map) {
   }
 
   // ---------- 安放点 ----------
-  for (const site of map.sites || []) {
+  for (const site of mode === "koth" ? [map.hill] : mode === "defusal" ? map.sites : []) {
     const color = site.color || 0xffcc33;
     const ring = buildSiteRing(color, site.radius);
     ring.position.set(site.pos.x, (site.pos.y ?? 0) + 0.06, site.pos.z);

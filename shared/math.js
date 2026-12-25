@@ -11,13 +11,15 @@ export function lerp(a, b, t) {
 }
 
 export function clampAngle(a) {
+  if(!Number.isFinite(a)) return 0;
+  a %= Math.PI*2;
   while (a > Math.PI) a -= Math.PI * 2;
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
 }
 
 export function angLerp(a, b, t) {
-  return a + clampAngle(b - a) * t;
+  return clampAngle(a + clampAngle(b - a) * t);
 }
 
 function axis(v, i) {

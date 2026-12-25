@@ -8,7 +8,7 @@
 // 保证"地面→台阶→平台"是逐级 0.4m 的链，而不是 0.8m 的断路。
 
 const RADIUS = 0.36;   // 玩家半宽（略大于 PHYS.HALF，留出贴墙余量）
-const HEIGHT = 1.72;   // 站立高度（略小于 PHYS.STAND_H）
+const HEIGHT = 1.8;   // 站立高度（略小于 PHYS.STAND_H）
 const GRID = 1.5;      // 采样间距
 const LINK_DY = 0.45;  // 最大高差（台阶 0.4 可通行）
 
@@ -35,7 +35,7 @@ function walkClear(a, b, colliders) {
   const dx = b.x - a.x;
   const dz = b.z - a.z;
   const len = Math.hypot(dx, dz);
-  const steps = Math.max(2, Math.ceil(len / 0.7));
+  const steps = Math.max(2, Math.ceil(len / 0.32));
   for (let i = 1; i < steps; i++) {
     const t = i / steps;
     if (!standingFree(a.x + dx * t, y, a.z + dz * t, colliders)) return false;
@@ -91,7 +91,7 @@ export function generateNav(map) {
   }
 
   // 只与相邻列（8 方向）连边，O(n) 而不是 O(n²)
-  const near = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+  const near = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
   for (let i = 0; i < nodes.length; i++) {
     const a = nodes[i];
     const ix = Math.round(a.x / GRID);
@@ -100,7 +100,7 @@ export function generateNav(map) {
       const list = columns.get(`${ix + dx},${iz + dz}`);
       if (!list) continue;
       for (const j of list) {
-        if (j === i) continue;
+        if (j <= i) continue;
         const b = nodes[j];
         if (Math.abs(a.y - b.y) > LINK_DY) continue;
         if (Math.hypot(a.x - b.x, a.z - b.z) > GRID * 1.55) continue;

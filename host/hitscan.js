@@ -75,6 +75,7 @@ export function performShot(room, shooter, def, opts = {}) {
       if (dist > def.range) continue;
       const dot = (dx * fwd.x + dy * fwd.y + dz * fwd.z) / (dist || 1);
       if (dot < Math.cos(0.95)) continue;
+      if(dist>0 && traceWorld(room.map,origin,{x:dx/dist,y:dy/dist,z:dz/dist},dist)<dist) continue;
       if (dist < best.t) best = { t: dist, target: p };
     }
     if (best.target) {
@@ -92,9 +93,13 @@ export function performShot(room, shooter, def, opts = {}) {
 
   const pellets = def.pellets ?? 1;
   const origin = { x: shooter.pos.x, y: eyeHeight(shooter), z: shooter.pos.z };
+  const sustained = shooter.weapons.get(shooter.activeSlot)?.sustainedShots || 1;
+  const movement = Math.min(1,Math.hypot(shooter.vel.x,shooter.vel.z)/PHYS.SPEED);
+  const bloom = def.auto && def.id!=='bruiser' ? Math.min(.55,(sustained-1)*.055) : 0;
+  const penalty = movement*(def.id==='vx9'?.15:.45) + (shooter.grounded || room.mode==='sniper'?0:.55);
   for (let i = 0; i < pellets; i++) {
     const base = directionFromAngles(shooter.yaw, shooter.pitch);
-    const angle = applySpread(def, !!shooter.input?.ads, Math.random);
+    const angle = applySpread(def, !!shooter.input?.ads, Math.random, sustained)*(1+bloom+penalty);
     const dir = angle > 0 ? randomInCone(base, angle, Math.random) : base;
     const tWorld = traceWorld(room.map, origin, dir);
     const hit = raycastPlayers(room, shooter, origin, dir, tWorld, rewound);

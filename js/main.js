@@ -409,7 +409,7 @@ function enterGame(welcome) {
   renderer.setupSky(state.map.sky);
   renderer.setupLights(state.map);
   applySettings();
-  state.mapGroup = buildMapMesh(state.map);
+  state.mapGroup = buildMapMesh(state.map, state.mode);
   renderer.scene.add(state.mapGroup);
   rebuildViewmodel('k9');
   renderer.scene.add(renderer.camera);
@@ -2129,7 +2129,7 @@ function rebuildMap(msg) {
   // 天空/雾/光照都是按地图配置的，换图必须一起换，否则会沿用上一张图的氛围
   renderer.setupSky(state.map.sky);
   renderer.setupLights(state.map);
-  state.mapGroup = buildMapMesh(state.map);
+  state.mapGroup = buildMapMesh(state.map, state.mode);
   renderer.scene.add(state.mapGroup);
   if (state.bombMesh) {
     renderer.scene.remove(state.bombMesh);

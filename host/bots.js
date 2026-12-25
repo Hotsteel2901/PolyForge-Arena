@@ -1,4 +1,4 @@
-// Bot：BFS 导航寻路 + 索敌交火 + 目标行为（安放/拆除/拾取/追逃/回血）。
+// Bot：A* 导航寻路 + 索敌交火 + 目标行为（安放/拆除/拾取/追逃/回血）。
 
 import { TEAM } from '../shared/constants.js';
 import { distance, angLerp } from '../shared/math.js';
@@ -103,6 +103,7 @@ export function tickBot(room, bot) {
 
   // 新回合：清掉上一回合的点位粘滞与路径，否则携带者会沿用旧点位继续原地打转
   if (b.roundSeen !== room.roundNum) {
+    Object.assign(b,createBotBrain(),{memory:null,scanAt:0,attackAt:0,coverUntil:0});
     b.roundSeen = room.roundNum;
     b.siteChoice = null;
     b.path = [];
@@ -112,7 +113,7 @@ export function tickBot(room, bot) {
     b.stuckFor = 0;
   }
 
-  if (wantsMove && moved < 0.1) {
+  if (wantsMove && moved < 0.035) {
     b.stuckFor = (b.stuckFor || 0) + 1 / 30;
     const now2 = room.time;
     if (b.stuckFor > 0.8) {
@@ -141,13 +142,20 @@ export function tickBot(room, bot) {
     b.stuckFor = Math.max(0, (b.stuckFor || 0) - 0.05);
   }
 
-  const enemy = findEnemy(room, bot);
   const now = room.time;
+  if(now>=b.scanAt){
+    b.scanAt = now + [.24,.16,.10][room.botSkill] + Math.random()*.035;
+    const contact = findEnemy(room,bot);
+    if(contact && contact!==b.target) b.reactAt=now+[.38,.23,.14][room.botSkill];
+    b.target=contact;
+    if(contact) b.memory={...contact.pos,until:now+2.8};
+  }
+  const enemy = b.target?.alive && (!room.modeCfg.teamBased || b.target.team!==bot.team)
+    && now>=b.target.spawnProtectUntil ? b.target : null;
 
   // 决策刷新：路径走完或目标改变时才重新规划（间隔 1.2~2.4s）
   if (now >= b.decideAt) {
     b.decideAt = now + 1.2 + Math.random() * 1.2;
-    b.target = enemy;
     const prevGoal = b.goal;
     // 目标粘滞：拆弹模式选定点位后一路走到；CT 在炸弹安放后改去拆弹；T 有实体炸弹时优先去拾取
     if (room.mode === 'defusal') {
@@ -183,16 +191,28 @@ export function tickBot(room, bot) {
       b.nextNode = null;
     }
     b.lastNodes = [];
-  } else if (enemy) {
-    b.target = enemy;
   }
 
   const distEnemy = enemy ? distance(bot.pos, enemy.pos) : Infinity;
   const visible = enemy ? hasLOS(room, bot, enemy) : false;
 
-  if (enemy && visible && distEnemy < 45) {
+  const gun=bot.weapons.get(bot.activeSlot);
+  if (visible && !bot.isZombie && !gun?.def.melee && room.botSkill && !bot.bombCarrier
+      && (bot.hp<35 || gun?.state==='reloading') && now>=(b.coverAt||0)) {
+    b.coverAt=now+4;
+    const cover=room.map.nav.filter(n=>navDist(n,bot.pos)<7 && !hasLOS(room,enemy,{pos:n}));
+    if(cover.length){
+      cover.sort((a,c)=>navDist(a,bot.pos)-navDist(c,bot.pos));
+      b.path=planPath(room.map,bot,cover[0]);
+      b.nextNode=null;
+      b.coverUntil=now+1.1;
+      b.decideAt=b.coverUntil;
+    }
+  }
+  if (enemy && visible && now>=b.reactAt && now>=b.coverUntil && distEnemy < 45) {
     engage(room, bot, enemy, distEnemy);
   } else {
+    if(gun && gun.ammo<gun.def.magSize*.45) input.r=1;
     moveAlongPath(room, bot, b);
   }
 
@@ -218,11 +238,21 @@ function findEnemy(room, bot) {
     if (p.spawnProtectUntil && room.time < p.spawnProtectUntil) continue; // 无敌期不打
     const hostile = room.mode === 'zombie'
       ? p.isZombie !== bot.isZombie
-      : room.mode === 'gungame'
+      : !room.modeCfg.teamBased
         ? true // 自由混战：除自己外全员敌对
         : p.team !== bot.team;
     if (!hostile) continue;
     const d = distance(bot.pos, p.pos);
+    const brain=bot.botBrain;
+    const sound=p.shotSound;
+    if(sound && room.time-sound.at<.55 && sound.at>(brain.heardAt??-1) && distance(bot.pos,sound)<31){
+      brain.heardAt=sound.at;
+      const err=5-room.botSkill;
+      brain.memory={x:sound.x+(Math.random()-.5)*err,y:sound.y,z:sound.z+(Math.random()-.5)*err,until:room.time+2};
+      if(!brain.target) brain.decideAt=0;
+    }
+    const dot=-(p.pos.x-bot.pos.x)*Math.sin(bot.yaw)-(p.pos.z-bot.pos.z)*Math.cos(bot.yaw);
+    if(d>45 || (d>3 && dot<d*(bot.isZombie?-.2:.24)) || !hasLOS(room,bot,p)) continue;
     const count = targetCount.get(p.id) || 0;
     if (count >= 3) {
       // 已被 3 个 bot 瞄准的目标：仅作为兜底（没有空闲目标时才选它）
@@ -252,20 +282,8 @@ function hasLOS(room, from, to) {
 }
 
 function chooseGoal(room, bot) {
-  // 死斗 / 军备竞赛：朝最近的活人推进（分散目标，避免全员挤在一个点）
-  if (room.mode === 'tdm' || room.mode === 'gungame') {
-    let best = null;
-    let bestD = Infinity;
-    for (const p of room.players.values()) {
-      if (p === bot || !p.alive) continue;
-      const d = distance(bot.pos, p.pos);
-      // 轻微扰动：让多个 Bot 不要完全走同一条线
-      const score = d + Math.random() * 6;
-      if (score < bestD) { bestD = score; best = p; }
-    }
-    if (best) return { x: best.pos.x, z: best.pos.z, y: best.pos.y ?? 0 };
-    return { x: 0, z: 0, y: 0 };
-  }
+  const brain=bot.botBrain;
+  if(room.mode==='koth') return room.map.hill.pos;
   if (room.mode === 'defusal') {
     if (bot.team === TEAM.T) {
       if (bot.bombCarrier) {
@@ -276,6 +294,8 @@ function chooseGoal(room, bot) {
         const site = b.siteChoice;
         return { x: site.pos.x, z: site.pos.z, y: site.pos.y ?? 0, site };
       }
+      const carrier=room.players.get(room.bomb?.carrierId);
+      if(carrier?.botBrain?.siteChoice && room.botSkill) return carrier.botBrain.siteChoice.pos;
       const site = room.map.sites[Math.random() < 0.5 ? 0 : 1];
       return { x: site.pos.x, z: site.pos.z, y: site.pos.y ?? 0, site };
     }
@@ -301,17 +321,10 @@ function chooseGoal(room, bot) {
       return { x: best.pos.x, z: best.pos.z, y: best.pos.y ?? 0 };
     }
   }
-  if (bot.isZombie) {
-    const human = [...room.players.values()].find((p) => p.alive && !p.isZombie);
-    return human ? { x: human.pos.x, z: human.pos.z, y: human.pos.y } : { x: 0, z: 0, y: 0 };
-  }
-  const zombie = [...room.players.values()].find((p) => p.alive && p.isZombie);
-  if (zombie) {
-    const d = distance(bot.pos, zombie.pos);
-    if (d < 14) return { x: bot.pos.x * 2 - zombie.pos.x, z: bot.pos.z * 2 - zombie.pos.z, y: bot.pos.y }; // 逃跑
-    return { x: zombie.pos.x, z: zombie.pos.z, y: zombie.pos.y };
-  }
-  return { x: 0, z: 0, y: 0 };
+  if(brain.memory?.until>room.time) return brain.memory;
+  const nav=room.map.nav;
+  const patrol=nav[Math.floor(Math.random()*nav.length)];
+  return Math.random()<.42 ? room.map.hill.pos : patrol;
 }
 
 function navDist(a, b) {
@@ -331,7 +344,7 @@ function nearestNav(nav, pos) {
   return best;
 }
 
-// 最短路径（Dijkstra + 二叉堆）。导航图很小但节点较多，堆比线性扫描快一个数量级。
+// 最短路径（A* + 二叉堆）。导航图很小但节点较多，堆比线性扫描快一个数量级。
 // 沿走廊走，不再贪心斜穿墙体。
 function planPath(map, bot, goal) {
   if (!goal) return [];
@@ -347,7 +360,8 @@ function planPath(map, bot, goal) {
   const heap = new MinHeap();
   heap.push(start, 0);
   while (heap.size) {
-    const [d, u] = heap.pop();
+    const [, u] = heap.pop();
+    const d = dist[u];
     if (done[u]) continue;
     done[u] = true;
     if (u === goalIdx) break;
@@ -357,7 +371,7 @@ function planPath(map, bot, goal) {
       if (nd < dist[li]) {
         dist[li] = nd;
         prev[li] = u;
-        heap.push(li, nd);
+        heap.push(li, nd + navDist(nav[li],nav[goalIdx]));
       }
     }
   }
@@ -377,7 +391,7 @@ function moveAlongPath(room, bot, b) {
   const nav = room.map.nav;
   if (!nav.length) return;
   let waypoint = b.nextNode;
-  if (!waypoint || distance(bot.pos, { x: waypoint.x, y: 0, z: waypoint.z }) < 1.1) {
+  if (!waypoint || distance(bot.pos, waypoint) < .74) {
     if (b.path.length) {
       waypoint = b.path.shift();
       b.nextNode = waypoint;
@@ -392,25 +406,19 @@ function moveAlongPath(room, bot, b) {
   const hDist = Math.hypot(dx, dz);
   // 明显更高的平台（如箱子顶部）且靠近时才跳跃；台阶交给自动上台阶系统，不再随机乱跳
   if (dy > 0.5 && hDist < 2.4 && dy < 2.2) bot.input.j = 1;
-  const len = hDist || 1;
-  const tx = dx / len;
-  const tz = dz / len;
-  // 以 bot 朝向为前向量，换算成按键
-  const fx = -Math.sin(bot.yaw);
-  const fz = -Math.cos(bot.yaw);
-  const rx = -fz;
-  const rz = fx;
-  const forward = tx * fx + tz * fz;
-  const strafe = tx * rx + tz * rz;
-  if (forward > 0.15) inputSet(bot, 0, 1);
-  else if (forward < -0.15) inputSet(bot, 1, 1);
-  if (strafe > 0.2) inputSet(bot, 3, 1);
-  else if (strafe < -0.2) inputSet(bot, 2, 1);
+  if(hDist<.45) {
+    bot.yaw+=.032;
+    return;
+  }
   bot.yaw = Math.atan2(-dx, -dz);
-}
-
-function inputSet(bot, idx, v) {
-  bot.input.mv[idx] = v;
+  bot.input.mv[0]=1;
+  for(const other of room.players.values()){
+    if(other===bot || !other.alive || distance(other.pos,bot.pos)>1.05) continue;
+    if((other.pos.x-bot.pos.x)*dx+(other.pos.z-bot.pos.z)*dz>0){
+      bot.input.mv[bot.id<other.id?2:3]=1;
+      break;
+    }
+  }
 }
 
 function engage(room, bot, enemy, distEnemy) {
@@ -442,7 +450,7 @@ function engage(room, bot, enemy, distEnemy) {
     if (distEnemy < 2.4) {
       // 挥爪有节奏：不再持续按住，给人类反击与拉开距离的窗口
       bot.input.fire = now >= (b.attackAt || 0) ? 1 : 0;
-      b.attackAt = now + (0.26 + Math.random() * 0.24) * skill.cadence;
+      if(bot.input.fire) b.attackAt = now + (0.26 + Math.random() * 0.24) * skill.cadence;
       bot.input.mv = [1, 0, 0, 0];
     } else {
       moveToward(room, bot, enemy.pos);
@@ -492,7 +500,7 @@ function engage(room, bot, enemy, distEnemy) {
   // 主动换弹：弹匣过低且当前没在连发时换弹；空仓时立即换弹
   if (aw && aw.ammo === 0) {
     bot.input.r = 1;
-  } else if (aw && aw.state === 'ready' && aw.ammo <= (adef.magSize || 30) * 0.3 && now >= b.attackAt) {
+  } else if (aw && !adef.melee && aw.reserve>0 && aw.state === 'ready' && aw.ammo <= (adef.magSize || 30) * 0.3 && now >= b.attackAt) {
     bot.input.r = 1;
     b.attackAt = now + 0.35;
   }
@@ -514,6 +522,9 @@ function engage(room, bot, enemy, distEnemy) {
     b.strafeAt = now + 0.35 + Math.random() * 0.6;
   }
   bot.input.mv = [0, 0, 0, 0];
+  if(adef?.melee){bot.input.mv[0]=distEnemy>1.25?1:0;bot.input.s=1;return}
+  if(adef?.id==='longshot' || (room.botSkill && distEnemy>14)) bot.input.ads=1;
+  if(room.mode==='sniper' && bot.grounded && Math.random()<.024) bot.input.j=1;
   if (distEnemy < 4) bot.input.mv[1] = 1;
   else if (distEnemy > 8) bot.input.mv[0] = 1;
   bot.input.mv[b.strafeDir > 0 ? 3 : 2] = 1;
@@ -540,7 +551,7 @@ function handleObjective(room, bot) {
     // 拾取：T 机器人靠近实体炸弹按 E
     if (bot.team === TEAM.T && !bot.bombCarrier && room.bomb && !room.bomb.carried && !room.bomb.planted && room.bomb.pos) {
       const d = Math.hypot(bot.pos.x - room.bomb.pos.x, bot.pos.z - room.bomb.pos.z);
-      if (d < 2.4) {
+      if (d < 2.4 && Math.abs(bot.pos.y-room.bomb.pos.y)<1.1) {
         input.u = 1;
         input.mv = [0, 0, 0, 0];
       }
@@ -548,7 +559,7 @@ function handleObjective(room, bot) {
     if (bot.team === TEAM.T && bot.bombCarrier && room.core?.state === 'live' && !room.core.bombPlanted) {
       const site = room.map.sites.find((s) => {
         const d = Math.hypot(bot.pos.x - s.pos.x, bot.pos.z - s.pos.z);
-        return d < s.radius;
+        return d < s.radius && Math.abs(bot.pos.y-s.pos.y)<.85;
       });
       if (site) {
         input.u = 1;
@@ -557,7 +568,7 @@ function handleObjective(room, bot) {
     }
     if (bot.team === TEAM.CT && room.core?.bombPlanted && room.bomb?.pos) {
       const d = Math.hypot(bot.pos.x - room.bomb.pos.x, bot.pos.z - room.bomb.pos.z);
-      if (d < 2.4) {
+      if (d < 2.4 && Math.abs(bot.pos.y-room.bomb.pos.y)<1.1) {
         input.u = 1;
         input.mv = [0, 0, 0, 0];
       }
