@@ -7,6 +7,7 @@
   <meta name="theme-color" content="#0d1a12">
   <title>PolyForge Arena · VibeHub 联机 FPS</title>
   <link rel="stylesheet" href="./css/style.css">
+  <link rel="stylesheet" href="./css/touch.css">
   <script type="importmap">
     { "imports": { "three": "./vendor/three.module.js" } }
   </script>
@@ -48,7 +49,7 @@
       </div>
       <div id="killfeed"></div>
       <div id="status-dot" title="连接状态"></div>
-      <button id="pause-btn" class="hud-btn" title="菜单（暂停 / 退出房间）">☰</button>
+      <button id="pause-btn" aria-label="暂停菜单" aria-controls="paused" class="hud-btn" title="菜单（暂停 / 退出房间）">☰</button>
       <div id="bottom-left">
         <div id="hp-wrap"><div id="hp-label">100</div><div id="hp-bar"><i></i></div></div>
         <div id="armor-wrap"><div id="armor-label">50</div><div id="armor-bar"><i></i></div></div>
@@ -67,15 +68,17 @@
       </div>
       <div id="chat-wrap">
         <div id="chat-log"></div>
+        <button id="chat-close" aria-label="收起聊天">×</button>
         <input id="chat-input" maxlength="120" placeholder="回车聊天…" class="hidden">
       </div>
       <div id="mods-hud"></div>
       <div id="dead-msg" class="hidden">你已阵亡 · 等待下一回合</div>
       <div id="hint">按 = 菜单（暂停/退出） · 点击画面锁定鼠标 · 按住 Alt 释放鼠标 · WASD 移动 · Shift 疾跑 · Ctrl 下蹲 · 右键开镜 · R 换弹 · E 互动 · F 丧尸加速 · 1-4 换枪 · Tab 记分板</div>
-      <div id="paused" class="hidden">
+      <div id="paused" role="dialog" aria-modal="true" aria-label="游戏菜单" class="hidden">
         <div class="panel">
           <div class="pause-title">已暂停</div>
           <div class="pause-sub">点击画面继续（离线模式会同时冻结对局）</div>
+          <button id="resume-btn" class="btn primary">继续游戏</button>
           <button id="pause-settings-btn" class="btn">设置</button>
           <button id="leave-room-btn" class="btn">退出房间</button>
         </div>
@@ -198,6 +201,9 @@
         <label>准星颜色 <input type="color" id="set-crosshair" value="#dcffe6"></label>
         <label>开镜方式 <select id="set-ads"><option value="hold">按住</option><option value="toggle">切换</option></select></label>
         <label>疾跑方式 <select id="set-sprint"><option value="hold">按住</option><option value="toggle">切换</option></select></label>
+        <label>触控开镜 <select id="set-touch-ads"><option value="toggle">轻触切换</option><option value="hold">按住开镜</option></select></label>
+        <label>射击键滑动瞄准 <select id="set-fire-look"><option value="1">开</option><option value="0">关</option></select></label>
+        <label>操作区高度 <select id="set-reach"><option value="0">靠下</option><option value="18">标准</option><option value="40">靠上</option></select></label>
         <label>移动端按钮大小 <select id="set-btnscale"><option value="0.85">小</option><option value="1">标准</option><option value="1.2">大</option><option value="1.4">特大</option></select></label>
         <label>命中震动（移动端） <select id="set-haptics"><option value="1">开</option><option value="0">关</option></select></label>
         <label>反转视角 Y 轴 <select id="set-inverty"><option value="0">关</option><option value="1">开</option></select></label>

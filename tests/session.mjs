@@ -55,9 +55,18 @@ try {
   const host = await connect();
   const client = await connect(await host.evaluate(() => window.__joinResult.roomId));
   await host.waitForFunction(() => window.__roomState().alive === 2);
+  for (const player of [client, host]) {
+    await player.tap('#pause-btn');
+    await player.waitForSelector('#resume-btn');
+    assert.equal(await player.textContent('.pause-title'), '对局菜单');
+    const time = await host.evaluate(() => window.__roomState().time);
+    await host.waitForFunction((t) => window.__roomState().time > t && !window.__roomState().paused, time);
+    await player.tap('#resume-btn');
+  }
+  console.log('client and host menus leave the online clock running');
   await client.tap('#jump-btn');
   await client.tap('#ads-btn');
-  await client.screenshot({ path: 'shots/reforged/mobile.jpg' });
+  await client.screenshot({ path: 'shots/mobile/online.jpg' });
   const cdp = await context.newCDPSession(client);
   const touch = (type, touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
   await touch('touchStart', [
@@ -78,7 +87,7 @@ try {
   assert(result[0].joyMoves && result[0].lookMoves && result[0].jump && result[0].ads);
   assert(!result[1].some(Boolean) && !result[2]);
   await client.setViewportSize({ width: 390, height: 844 });
-  await client.screenshot({ path: 'shots/reforged/portrait.jpg' });
+  await client.screenshot({ path: 'shots/mobile/online-portrait.jpg' });
   await client.evaluate(() => window.dispatchEvent(new Event('blur')));
   assert.equal(await client.evaluate(() => window.__input.ads), false);
 } finally {

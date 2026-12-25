@@ -199,6 +199,13 @@ export class Host {
     if (!p) return;
     if(!p.alive || !Number.isSafeInteger(msg.seq) || msg.seq<0 || msg.seq<=(p.lastInputSeq??-1))return;
     const now = Date.now();
+    // A release can only neutralize this peer, including queued actions before a tick.
+    if (msg.release === true) {
+      p.lastInputSeq = msg.seq;
+      p.input = { mv: [0, 0, 0, 0], yaw: p.yaw, pitch: p.pitch, fire: 0, sw: -1, seq: msg.seq };
+      p.edge = { sw: -1, swd: 0 };
+      return;
+    }
     if (now - (this.lastInputAt.get(fromId) || 0) < 8) return; // 输入节流
     this.lastInputAt.set(fromId, now);
     p.lastInputSeq=msg.seq;

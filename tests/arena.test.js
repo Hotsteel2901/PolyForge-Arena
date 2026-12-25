@@ -255,3 +255,18 @@ for (const side of ['CT', 'T'])
     for (const p of [a, b]) assert.equal(p.money, p.team === TEAM[side] ? WIN_REWARD : LOSS_REWARD);
     assert.notEqual(a.money, b.money);
   });
+
+test('menu release clears held and queued inputs even inside the input throttle', () => {
+  const { r, a } = room();
+  const host = new Host({});
+  host.room = r;
+  host.peerToPlayer.set('client', a.id);
+  host.handleInput({ seq: 11, fire: 1, j: 1, u: 1, sw: 1, mv: [1, 0, 0, 0] }, 'client');
+  assert(a.edge.fire && a.input.u && a.edge.j);
+  host.handleInput({ seq: 12, release: true, fire: 1, sw: 2 }, 'client');
+  assert(!a.input.fire && !a.edge.fire && !a.input.mv.some(Boolean) && !a.input.u && !a.edge.j);
+  assert.equal(a.edge.sw, -1);
+  host.lastInputAt.clear();
+  host.handleInput({ seq: 11, fire: 1 }, 'client');
+  assert(!a.input.fire);
+});

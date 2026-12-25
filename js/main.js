@@ -50,6 +50,7 @@ const defaultSettings = {
   fps: false, crosshair: '#dcffe6',
   adsMode: 'hold',      // hold=按住开镜 / toggle=切换
   sprintMode: 'hold',   // hold=按住疾跑 / toggle=切换
+  reach: 18, fireLook: true, touchAds: 'toggle',
   btnScale: 1,          // 移动端按钮整体缩放
   haptics: true,        // 命中/受伤震动反馈
 };
@@ -147,6 +148,7 @@ function applySettings() {
   document.documentElement.style.setProperty('--btn-opacity', String(settings.btnOpacity ?? 0.9));
   hud.setCrosshairColor(settings.crosshair || '#dcffe6');
   hud.haptics = !!settings.haptics;
+  document.documentElement.style.setProperty('--reach', settings.reach + 'px');
   document.documentElement.style.setProperty('--btn-scale', String(settings.btnScale ?? 1));
   if(state.mapGroup) renderer.configureMap(state.mapGroup);
   const fpsEl = $('fps');
@@ -165,6 +167,19 @@ function bindSettingsUI() {
   $('set-crosshair').value = settings.crosshair || '#dcffe6';
   $('set-ads').value = settings.adsMode || 'hold';
   $('set-sprint').value = settings.sprintMode || 'hold';
+  for (const [id, key, parse] of [
+    ['set-reach', 'reach', Number],
+    ['set-fire-look', 'fireLook', value => value === '1'],
+    ['set-touch-ads', 'touchAds', String],
+  ]) {
+    const field = $(id);
+    field.value = String(typeof settings[key] === 'boolean' ? Number(settings[key]) : settings[key]);
+    field.onchange = () => {
+      settings[key] = parse(field.value);
+      saveSettings();
+      applySettings();
+    };
+  }
   $('set-btnscale').value = String(settings.btnScale ?? 1);
   $('set-haptics').value = settings.haptics === false ? '0' : '1';
   if ($('set-colorstyle')) { $('set-colorstyle').value = settings.colorStyle || 'classic'; $('set-colorstyle').onchange = (e) => { settings.colorStyle = e.target.value; saveSettings(); applySettings(); }; }
@@ -446,6 +461,7 @@ function enterGame(welcome) {
       if (slot != null) applyLocalSwitch(slot);
       else if (dir) localCycleWeapon(dir);
     },
+    settings,
     onChat: openMobileChat,
     onGrenade: throwGrenadeQuick,
   });
@@ -507,10 +523,29 @@ function leaveRoom() {
 }
 
 // 统一暂停状态：HUD + 触控 UI（暂停时禁用触控层，避免挡到暂停面板/退出按钮）
+function releaseControls() {
+  if (state.touchUI) state.touchUI.reset();
+  else input.reset();
+  state.pendingSlot = null;
+  // Stop held actions even when pausing before the next scheduled input frame.
+  if (state.connected) {
+    const seq = Math.max(Math.floor(performance.now()), Math.floor(state.lastInputAt) + 1);
+    net.sendInput({ ...input.consume(), seq, release: true });
+    state.lastInputAt = seq;
+  }
+}
+
 function setPaused(flag) {
+  if (flag && !state.paused) {
+    releaseControls();
+    $('paused').querySelector('.pause-title').textContent = net.offline ? '已暂停' : '对局菜单';
+    $('paused').querySelector('.pause-sub').textContent = net.offline ? '离线对局已冻结' : '联机对局仍在继续';
+  }
+  input.active = !flag;
+  $('pause-btn').classList.toggle('hidden', flag);
   state.paused = flag;
   hud.setPaused(flag);
-  if (state.touchUI) state.touchUI.classList.toggle('touch-disabled', flag);
+  state.touchUI?.classList.toggle('touch-disabled', flag);
   // 离线模式：本机就是房主且没有别的真人，暂停时把权威模拟一起冻结，
   // 否则"暂停"期间回合计时、复活倒计时、炸弹倒计时仍在走（联机模式不能冻结，那等于作弊）。
   if (net.offline && net.host?.room) net.host.room.paused = flag;
@@ -519,9 +554,10 @@ function setPaused(flag) {
 // 打开暂停菜单：火狐按 Esc 只会释放鼠标（不触发 pointerlockchange 暂停），
 // 因此提供 HUD 右上角 ☰ 按钮与“=”键作为可靠的暂停入口。
 function openPauseMenu() {
-  if (!state.inGame) return;
-  document.exitPointerLock();
+  if (!state.inGame || state.paused || state.buyOpen) return;
+  hud.closeChat();
   setPaused(true);
+  document.exitPointerLock?.();
   sfx.click();
 }
 
@@ -539,6 +575,7 @@ function togglePause() {
 // 移动端聊天：无键盘时通过触控按钮打开聊天输入
 function openMobileChat() {
   if (!state.inGame || state.paused) return;
+  releaseControls();
   hud.openChat(
     (text) => net.chat(text),
     () => {
@@ -546,11 +583,17 @@ function openMobileChat() {
       input.requestLock();
     }
   );
-  document.exitPointerLock();
+  document.exitPointerLock?.();
   input.chatOpen = true;
 }
 
 function backToMenu() {
+  $('settings').classList.add('hidden');
+  $('pause-btn').classList.remove('hidden');
+  hud.setPaused(false);
+  state.buyOpen = false;
+  hud.hideBuyMenu();
+  hud.closeChat();
   unloadMods(state.mods);
   state.mods=[];
   registerModWeapons([]);
@@ -2053,6 +2096,7 @@ function bindModKeys() {
 function bindChatKey() {
   window.addEventListener('keydown', (e) => {
     if (!state.inGame) return;
+    if (state.paused && (e.code !== 'Equal' || !$('settings').classList.contains('hidden'))) return;
     if (e.code === 'KeyB' && !hud.chatOpen) {
       e.preventDefault();
       toggleBuy();
@@ -2077,7 +2121,7 @@ function bindChatKey() {
           input.requestLock();
         }
       );
-      document.exitPointerLock();
+      document.exitPointerLock?.();
       input.chatOpen = true;
       e.preventDefault();
     }
@@ -2093,20 +2137,20 @@ function bindPointer() {
     const locked = document.pointerLockElement === canvas;
     input.locked = locked;
     // 按住 Alt 释放鼠标时不弹出暂停菜单
-    if (input.altFree) {
-      setPaused(false);
-      return;
+    if (input.altFree) return;
+    // Unlock can arrive after opening the menu. Never resume on a delayed unlock.
+    if (!locked && !state.paused && !hud.chatOpen && !state.buyOpen && $('settings').classList.contains('hidden')) {
+      openPauseMenu();
     }
-    setPaused(!locked && !hud.chatOpen && !state.buyOpen && !$('settings').classList.contains('hidden'));
-    if (state.paused) sfx.click();
   });
   canvas.addEventListener('click', () => {
     if (!state.inGame) return;
     if (state.paused) setPaused(false);
     if (!input.altFree && !hud.chatOpen) input.requestLock();
   });
-  // 暂停面板：点击任意位置恢复（此前被触控层遮挡，桌面/移动端都无法“点击画面继续”）
-  $('paused').addEventListener('click', () => {
+  // Resume via the backdrop or the explicit button. Panel taps stay in the menu.
+  $('paused').addEventListener('click', (event) => {
+    if (event.target !== $('paused') && event.target !== $('resume-btn')) return;
     if (!state.inGame || !state.paused) return;
     setPaused(false);
     if (!hud.chatOpen) input.requestLock();
@@ -2120,10 +2164,10 @@ let altHeld = false;
 function bindAltFree() {
   window.addEventListener('keydown', (e) => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
-    if (e.key === 'Alt' && !e.ctrlKey && state.inGame && !altHeld) {
+    if (e.key === 'Alt' && !e.ctrlKey && state.inGame && !state.paused && !altHeld) {
       altHeld = true;
       input.altFree = true;
-      document.exitPointerLock();
+      document.exitPointerLock?.();
       setPaused(false);
     }
   });
@@ -2154,9 +2198,10 @@ function toggleBuy() {
     sfx.click();
     return;
   }
+  releaseControls();
   state.buyOpen = true;
   renderBuyUI();
-  document.exitPointerLock();
+  document.exitPointerLock?.();
 }
 
 // 统一渲染购买/选枪界面：生化=选枪目录（含 Mod 主武器），拆弹=原购买菜单。
@@ -2316,7 +2361,19 @@ function boot() {
     sfx.click();
     leaveRoom();
   };
-  $('pause-btn').onclick = () => openPauseMenu();
+  $('pause-btn').onclick = openPauseMenu;
+  // Secondary fingers do not consistently produce click while the joystick is held.
+  $('pause-btn').addEventListener('touchstart', event => {
+    event.preventDefault();
+    openPauseMenu();
+  }, { passive: false });
+  $('chat-close').onclick = () => hud.closeChat();
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && state.inGame && state.touchUI && !state.paused) {
+      if (net.offline && !state.buyOpen) openPauseMenu();
+      else releaseControls();
+    }
+  });
   // 暂停面板里进设置：不能冒泡到 #paused 的"点击继续"，否则一进设置就自动解除暂停
   $('pause-settings-btn').onclick = (e) => {
     e.stopPropagation();
@@ -2384,7 +2441,7 @@ boot();
 (() => {
   let last = null;
   window.addEventListener('deviceorientation', (e) => {
-    if (!settings.gyro || e.alpha === null || e.beta === null) return;
+    if (!settings.gyro || state.paused || state.buyOpen || hud.chatOpen || e.alpha === null || e.beta === null) { last = null; return; }
     if (last && state.connected && state.self.alive) {
       let da = e.alpha - last.a;
       if (da > 180) da -= 360;

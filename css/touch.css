@@ -1,0 +1,162 @@
+/* The HUD remains transparent except for real controls. Keep it above the look
+   surface and below the shop/settings. The scope canvas lives at layer 9. */
+.touch-playing {
+  --left: max(12px, env(safe-area-inset-left));
+  --right: max(12px, env(safe-area-inset-right));
+  --top: max(6px, env(safe-area-inset-top));
+  --foot: max(12px, env(safe-area-inset-bottom));
+  --bottom: calc(var(--foot) + min(var(--reach), max(0px, 100vh - 340px)));
+  --glass: rgba(10, 23, 35, .76);
+  overscroll-behavior: none;
+}
+.touch-playing #hud { z-index: 13; }
+#touch-ui { position: absolute; inset: 0; z-index: 12; pointer-events: none; }
+#touch-ui.touch-disabled { display: none; }
+#touch-ui .zone { position: absolute; pointer-events: auto; touch-action: none; -webkit-tap-highlight-color: transparent; }
+#look-zone { inset: 0; }
+#joy-zone, #btn-cluster, #touch-topbar { opacity: var(--btn-opacity, .9); }
+#joy-zone { left: 0; bottom: 0; width: 42%; height: 55%; }
+#joy-base, #joy-knob {
+  position: absolute; pointer-events: none; border-radius: 50%;
+  background: #101e3266; border: 2px solid #e1f0ff99;
+}
+#joy-base { top: 0; left: 0; width: 112px; height: 112px; }
+#joy-knob { top: 50%; left: 50%; width: 46px; height: 46px; background: #ebf6ff66; }
+#joy-zone:not(.active) #joy-base {
+  top: auto; left: calc(var(--left) + clamp(8px, 5vw, 62px)); bottom: calc(var(--bottom) + 24px);
+  width: clamp(80px, 22vw, 104px); height: clamp(80px, 22vw, 104px);
+}
+#joy-base::before { content: ''; position: absolute; top: 7px; left: 50%; width: 9px; height: 9px;
+  border-top: 2px solid white; border-left: 2px solid white; transform: translateX(-50%) rotate(45deg); }
+#joy-base.sprinting { border-color: #81ffc0; }
+#joy-base.sprinting::before { border-color: #81ffc0; }
+
+/* Each button is positioned by its centre in a 184 × 184 thumb arc.
+   Constrain the preferred size to available space before applying handedness. */
+#btn-cluster {
+  --u: clamp(.92px, calc(var(--btn-scale, 1) * 1px),
+    min(calc((100vw - var(--left) - var(--right)) / 330),
+        calc((100vh - var(--bottom) - var(--top) - 106px) / 184)));
+  position: absolute; right: var(--right); bottom: var(--bottom);
+  width: calc(184 * var(--u)); height: calc(184 * var(--u)); pointer-events: none;
+}
+.touch-lefthand #joy-zone { right: 0; left: auto; }
+.touch-lefthand #joy-zone:not(.active) #joy-base { left: auto; right: calc(var(--right) + clamp(8px,5vw,62px)); }
+.touch-lefthand #btn-cluster { right: auto; left: var(--left); direction: rtl; }
+.touch-btn {
+  display: flex; align-items: center; justify-content: center;
+  border: 1.5px solid #cee6ffc2; border-radius: 50%; color: #fff; font-weight: 650;
+  text-shadow: 0 1px 3px #000; background: var(--glass); box-shadow: inset 0 0 0 3px #13233577;
+}
+.btn-label { pointer-events: none; }
+#btn-cluster .touch-btn {
+  --d: 48;
+  width: calc(var(--d) * var(--u)); height: calc(var(--d) * var(--u));
+  inset-inline-end: calc((var(--x) - var(--d) / 2) * var(--u));
+  bottom: calc((var(--y) - var(--d) / 2) * var(--u));
+  font-size: clamp(12px, calc(13 * var(--u)), 16px);
+}
+#btn-cluster #fire-btn {
+  --x: 92; --y: 92; --d: 72; font-size: clamp(16px, calc(18 * var(--u)), 22px);
+  background: #ac3e20e6; border: 2px solid #ffcb87; box-shadow: inset 0 0 0 4px #66241285;
+}
+#btn-cluster #ads-btn { --x: 92; --y: 155; --d: 52; background: #165681dc; border-color: #89e5ff; }
+#btn-cluster #jump-btn { --x: 28; --y: 94; --d: 52; }
+#reload-btn { --x: 31; --y: 152; }
+#crouch-btn { --x: 34; --y: 33; }
+#switch-btn { --x: 94; --y: 27; }
+#use-btn { --x: 156; --y: 90; }
+#grenade-btn { --x: 154; --y: 31; border-color: #ffc886; }
+#skill-btn { --x: 154; --y: 150; background: #603a82; }
+.touch-btn.pressed { transform: scale(.94); filter: brightness(1.4); }
+#touch-ui .touch-btn.active { border-color: #acffcd; background: #177352; }
+.touch-btn.disabled { opacity: .45; filter: grayscale(1); }
+#touch-topbar { position: absolute; display: flex; gap: 5px; left: var(--left); top: var(--top); }
+#touch-ui .top-btn { position: static; border-radius: 9px; width: 44px; height: 44px; font-size: 12px; }
+#touch-ui #fullscreen-btn { font-size: 20px; }
+#shop-btn { color: #ffcf82; }
+#rotate-hint { position: absolute; top: calc(var(--top) + 159px); left: 50%; transform: translateX(-50%);
+  background: var(--glass); white-space: nowrap; padding-left: 12px; border-radius: 6px; font-size: 12px; }
+#rotate-hint-close { display: inline-grid; place-items: center; width: 44px; height: 44px; pointer-events: auto; font-size: 19px; }
+
+.touch-playing #pause-btn {
+  top: var(--top); right: var(--right); width: 48px; height: 48px; touch-action: none;
+  font-size: 24px; border: 1px solid #d1e8ffcc; background: var(--glass);
+}
+#paused { z-index: 16; padding: var(--top, 8px) var(--right, 12px) var(--foot, 12px) var(--left, 12px); }
+#paused .panel { max-height: 100%; overflow: auto; padding: 18px; gap: 9px; }
+#paused .btn, #settings .btn { min-height: 46px; flex-shrink: 0; touch-action: manipulation; }
+#leave-room-btn { color: #ffac99; }
+.touch-playing #settings .panel { padding: 16px; gap: 12px; }
+.touch-playing #settings-close { position: sticky; bottom: 0; }
+.touch-playing #settings select, .touch-playing #settings input { min-height: 40px; font-size: 16px; }
+.touch-playing #settings label { flex-shrink: 0; }
+.touch-playing .buy-close { width: 44px; height: 44px; }
+.touch-playing #toast { pointer-events: none; }
+.touch-playing #topbar {
+  top: var(--top); max-width: calc(100vw - 410px); font-size: 12px; gap: 8px; padding: 5px 9px;
+  justify-content: center; flex-wrap: wrap; row-gap: 1px; background: var(--glass);
+}
+.touch-playing #timer { font-size: 17px; }
+.touch-playing #round-label { display: none; }
+.touch-playing #team-label { font-size: 11px; }
+.touch-playing #status-dot { left: auto; right: calc(var(--right) + 57px); top: calc(var(--top) + 18px); width: 8px; height: 8px; }
+.touch-playing #objective { top: calc(var(--top) + 52px); max-width: 44vw; width: max-content; font-size: 12px; padding: 4px 9px; text-align: center; }
+.touch-playing #gg-ladder { top: calc(var(--top) + 86px); max-width: 45vw; flex-wrap: wrap; }
+.touch-playing #bottom-left, .touch-playing #bottom-right { bottom: auto; top: calc(var(--top) + 54px); }
+.touch-playing #bottom-left { left: var(--left); width: min(23vw, 172px); gap: 2px; }
+.touch-playing #bottom-right { right: var(--right); display: grid; grid-template-columns: auto auto; align-items: center; gap: 2px 7px; }
+.touch-playing #ammo { font-size: 22px; }
+.touch-playing #ammo-sep { font-size: 16px; }
+.touch-playing #slots { margin: 0; grid-column: 1/-1; gap: 4px; }
+.touch-playing .slot { width: 24px; height: 22px; font-size: 11px; }
+.touch-playing #weapon-name, .touch-playing #skill { font-size: 11px; }
+.touch-playing #hp-bar, .touch-playing #armor-bar { height: 9px; }
+.touch-playing #killfeed { top: calc(var(--top) + 112px); right: var(--right); width: 25vw; max-height: 48px; overflow: hidden; }
+.touch-playing .kf, .touch-playing .chat-line { font-size: 10px; padding: 2px 4px; }
+.touch-playing #chat-wrap:not(.mobile-open) { top: calc(var(--top) + 116px); bottom: auto; left: var(--left); width: 24vw; }
+.touch-playing #chat-wrap:not(.mobile-open) #chat-log { pointer-events: none; max-height: 42px; }
+.touch-playing #mods-hud { top: calc(var(--top) + 163px); left: var(--left); right: auto; }
+.touch-playing .mod-panel { min-width: 98px; padding: 4px; font-size: 10px; }
+.touch-playing .mod-panel .mp-title,.touch-playing .mod-panel .mp-hint { display: none; }
+#chat-wrap.mobile-open { top: var(--top); bottom: auto; left: var(--left); width: calc(100% - var(--left) - var(--right) - 56px); max-width: 470px; z-index: 12;
+  display: grid; grid-template-columns: 1fr 44px; padding: 5px; background: #101d29; }
+.mobile-open #chat-log { grid-column: 1/-1; max-height: 24vh; }
+.mobile-open #chat-close { display: block; grid-column: 2; grid-row: 2; background: transparent; color: white; border: none; font-size: 24px; pointer-events: auto; }
+.mobile-open #chat-input { grid-column: 1; grid-row: 2; font-size: 16px; min-height: 44px; }
+.touch-playing #scoreboard { inset: calc(var(--top) + 48px) 0 0; padding: 8px; overflow: auto; pointer-events: auto; z-index: 3; }
+.touch-playing .sb-hint { display: none; }
+.touch-playing #score-table { min-width: 0; width: min(96vw, 660px); }
+.touch-playing #score-table :is(th,td) { padding: 4px; font-size: 12px; }
+@media (max-width: 800px) {
+  .touch-playing #mode-label { display: none; }
+  .touch-playing #topbar { left: calc(var(--left) + 198px); right: calc(var(--right) + 74px); max-width: none; transform: none; }
+}
+@media (min-width: 561px), (orientation: landscape) {
+  /* Keep text away from the firing thumb, including the largest mirrored preset. */
+  .touch-playing #chat-wrap:not(.mobile-open), .touch-playing #killfeed {
+    left: 50%; right: auto; transform: translateX(-50%); top: auto; width: min(26vw, 240px);
+  }
+  .touch-playing #chat-wrap:not(.mobile-open) { bottom: var(--foot); }
+  .touch-playing #killfeed { bottom: calc(var(--foot) + 46px); }
+  .touch-playing #mods-hud { top: calc(var(--top) + 117px); }
+  .touch-playing.touch-lefthand #mods-hud { left: auto; right: var(--right); }
+}
+@media (max-width: 560px) and (orientation: portrait) {
+  .touch-playing #scoreboard { top: calc(var(--top) + 100px); }
+  .touch-playing #team-label { display: inline; }
+
+  .touch-playing #topbar { left: var(--left); right: calc(var(--right) + 68px); font-size: 11px; gap: 1px 6px; }
+  #touch-topbar { top: calc(var(--top) + 53px); }
+  .touch-playing #objective { top: calc(var(--top) + 109px); max-width: 90vw; }
+  .touch-playing #gg-ladder { top: calc(var(--top) + 142px); max-width: 92vw; }
+  .touch-playing #bottom-left, .touch-playing #bottom-right { top: auto; bottom: calc(var(--bottom) + min(56vw,258px) + 10px); }
+  .touch-playing #bottom-left { width: 44vw; }
+  .touch-playing #killfeed { top: calc(var(--top) + 213px); width: 45vw; }
+  .touch-playing #chat-wrap:not(.mobile-open) { top: calc(var(--top) + 213px); width: 45vw; }
+  .touch-playing #banner.show { top: 38%; }
+  .touch-playing #joy-zone { height: 43%; }
+  .touch-playing #mods-hud { top: auto; bottom: calc(var(--bottom) + min(56vw,258px) + 82px); }
+  .touch-playing #objective { font-size: 11px; }
+  .touch-playing #use-progress { width: 60vw; bottom: 39%; }
+}
