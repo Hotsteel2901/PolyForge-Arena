@@ -11,7 +11,7 @@ import { weaponPrice } from '../shared/economy.js';
 import { MODES, modeCfg } from '../shared/modes.js';
 
 const MODE_LABEL = Object.fromEntries(Object.values(MODES).map((m) => [m.id, m.label]));
-const DEFAULT_MAP = { defusal: 'citadel', zombie: 'metro', tdm: 'pit', gungame: 'foundry', ffa: 'sanctum', sniper: 'sanctum', koth: 'sanctum' };
+export const DEFAULT_MAP = { defusal: 'citadel', zombie: 'metro', tdm: 'pit', gungame: 'foundry', ffa: 'sanctum', sniper: 'sanctum', koth: 'sanctum' };
 
 export class Host {
   constructor(net) {
@@ -208,6 +208,7 @@ export class Host {
     // 边沿动作合并进累加器，避免被后续输入帧在 tick 前覆盖
     if (Number.isInteger(msg.sw) && msg.sw >= 0 && msg.sw<=3) p.edge.sw = msg.sw;
     if (msg.swd) p.edge.swd = (p.edge.swd || 0) + (msg.swd > 0 ? 1 : -1);
+    if(msg.fire && !p.input.fire) p.edge.fire=1;
     if (msg.r) p.edge.r = 1;
     if (msg.j) p.edge.j = 1;
     if (msg.skill) p.edge.skill = 1;

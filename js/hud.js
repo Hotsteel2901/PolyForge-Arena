@@ -130,7 +130,7 @@ export class Hud {
     }
     // 军备竞赛只有一把武器，四格武器槽没有意义
     this.r.slots.classList.toggle('hidden', mode === 'gungame');
-    this.r.grenadeCount.classList.toggle('hidden', mode === 'gungame');
+    this.r.grenadeCount.classList.toggle('hidden', mode === 'gungame' || mode === 'sniper');
   }
 
   // 一局结束/重进时清空临时 UI，避免上一局的击杀播报、伤害数字残留
@@ -300,6 +300,7 @@ export class Hud {
     }
     this.slotEls.forEach((el, i) => {
       el.classList.toggle('on', i === activeSlot);
+      el.classList.toggle('hidden', this.mode==='sniper' && (i===1 || i===3));
       el.classList.toggle('off', zombie && i !== 0);
     });
   }

@@ -1,3 +1,4 @@
+import { updateKing } from './finale.js';
 // 房间：固定步长模拟、模式编排、输入处理、武器/投掷物/快照/事件总线。
 
 import { TICK_RATE, TICK_MS, SNAPSHOT_INTERVAL_MS, TEAM, S2C, EVENT, PHYS, MODE, FINALE, HEALTH_BOX_HEAL, ZOMBIE_BOOST_SPEED, ZOMBIE_BOOST_DURATION, ZOMBIE_BOOST_COOLDOWN } from '../shared/constants.js';
@@ -137,6 +138,7 @@ export class Room {
   }
 
   broadcast(msg) {
+    if(!this.connections.size)return;
     const json = JSON.stringify(msg);
     for (const send of this.connections.values()) {
       try {
@@ -218,8 +220,8 @@ export class Room {
     if (p.teamPref === 't') p.team = TEAM.T;
     else if (p.teamPref === 'ct') p.team = TEAM.CT;
     else {
-      const ct = [...this.players.values()].filter((x) => x.team === TEAM.CT).length;
-      const t = [...this.players.values()].filter((x) => x.team === TEAM.T).length;
+      const ct = [...this.players.values()].filter((x) => x !== p && x.team === TEAM.CT).length;
+      const t = [...this.players.values()].filter((x) => x !== p && x.team === TEAM.T).length;
       p.team = ct <= t ? TEAM.CT : TEAM.T;
     }
     return p.team;
@@ -360,7 +362,7 @@ export class Room {
             if (rec.slot === 2) p.activeSlot = 2;
           }
           else if (rec.item === 'armor') p.armor = 100;
-          else if (rec.item === 'grenade') p.grenadeCount = Math.min(5, p.grenadeCount + 1);
+          else if (rec.item === 'grenade' && !survived.get(p.id)) p.grenadeCount = Math.min(5, p.grenadeCount + 1);
         }
         p.boughtItems = [];
       }
@@ -382,7 +384,7 @@ export class Room {
         p.zombieSince = 0;
       });
       // 初始僵尸数量：约 18%，单局最多 2 只，避免开局就形成压倒性数量优势
-      const zombieCount = Math.max(1, Math.min(2, Math.floor(all.length * 0.18), all.length));
+      const zombieCount = Math.min(all.length, Math.max(1, Math.min(2, Math.floor(all.length * 0.18))));
       const pool = [...all].sort(() => Math.random() - 0.5);
       for (let i = 0; i < zombieCount; i++) {
         pool[i].isZombie = true;
@@ -403,6 +405,10 @@ export class Room {
   startContinuousRound() {
     const cfg = this.modeCfg;
     const all = [...this.players.values()];
+    for (const p of all) {
+      p.alive=false;
+      p.team=p.teamPref==='ct'?TEAM.CT:p.teamPref==='t'?TEAM.T:TEAM.NONE;
+    }
     for (const p of all) {
       p.isZombie = false;
       this.assignTeam(p, true);
@@ -467,6 +473,7 @@ export class Room {
     p.weapons.set(def.slot, new WeaponRuntime(def));
     p.activeSlot = def.slot;
     p.activeWeaponId = def.id;
+    p.grenadeCount=0;
     if(this.mode===MODE.SNIPER) p.armor=0;
   }
 
@@ -504,8 +511,17 @@ export class Room {
     const {spawns} = this.map;
     const spots = this.modeCfg.teamBased ? spawns[teamKey] : [...spawns.CT,...spawns.T];
     const side = TEAM[teamKey];
+    const candidates = [...spots];
+    if(spots.length<this.players.size){
+      for(const spot of spots){
+        const extra=this.map.nav.find(n=>Math.abs(n.y-spot.y)<.1 &&
+          Math.hypot(n.x-spot.x,n.z-spot.z)<5 &&
+          candidates.every(c=>Math.hypot(c.x-n.x,c.z-n.z)>2.2));
+        if(extra)candidates.push({...extra,yaw:spot.yaw});
+      }
+    }
     let best = -Infinity, chosen;
-    for (const s of spots) {
+    for (const s of candidates) {
       let score = Math.random()*2, nearest = 32;
       for (const q of this.players.values()) {
         if (!q.alive) continue;
@@ -562,7 +578,7 @@ export class Room {
       }
       if (this.mode === MODE.DEFUSAL) {
         for (const p of this.players.values()) {
-          const won = p.team === winner;
+          const won = p.team === TEAM[winner];
           p.money = Math.min(MONEY_CAP, p.money + (won ? WIN_REWARD : LOSS_REWARD));
         }
       }
@@ -736,6 +752,7 @@ export class Room {
     }
 
     for (const p of this.players.values()) {
+      if (this.core?.state === "ended") break;
       if (!p.alive) {
         if (p.respawnAt && this.time >= p.respawnAt && !this.noRespawn) {
           if (this.mode === MODE.ZOMBIE) respawnZombie(this, p);
@@ -768,15 +785,16 @@ export class Room {
         });
         p.history.prune(this.time);
       }
+      if(p.isZombieKing) updateKing(this,p);
       this.processWeapons(p);
       this.processUse(p, dt);
+      if (p.slowTicks > 0) p.slowTicks--;
       if (p.isZombie && this.time - p.lastHitAt > 3) {
         p.hp = Math.min(p.maxHp, p.hp + PHYS.ZOMBIE_REGEN * dt);
-        if (p.slowTicks > 0) p.slowTicks--;
       }
     }
 
-    this.updateProjectiles(dt);
+    if(this.core?.state==="live") this.updateProjectiles(dt);
     this.core?.update(dt);
     // 据点争夺（KOTH）：每秒检测中央据点控制权并持续加分
     if (this.mode === MODE.KOTH && this.core?.state === 'live') {
@@ -809,6 +827,7 @@ export class Room {
     if (this.mode === MODE.FFA && this.core?.state === 'live') {
       const limit = this.modeCfg.scoreLimit || 25;
       const top = [...this.players.values()].sort((a, b) => (b.kills - a.kills) || (b.score - a.score))[0];
+      if (!top && this.core.timeLeft<=0) this.core.end("DRAW","timeout");
       if (top && (top.kills >= limit || this.core.timeLeft <= 0)) {
         this.core.end('FFA', top.kills >= limit ? 'score' : 'timeout', top);
       }
@@ -836,6 +855,10 @@ export class Room {
       // 注意：必须在胜负判定之前触发。旧顺序下"丧尸全灭"会先结束回合，
       // 导致决战在整个游戏生命周期内几乎不可能出现（实测 0/12）。
       if (!this.finaleActive && this.core.timeLeft <= FINALE.DURATION) {
+        if (!aliveZombie.length) {
+          const waiting=[...this.players.values()].find(p=>p.isZombie && p.respawnAt);
+          if(waiting){respawnZombie(this,waiting);aliveZombie.push(waiting)}
+        }
         this.finaleActive = true;
         this.noRespawn = true;
         if (aliveHuman.length > 0 || aliveZombie.length > 0) this.activateFinale();
@@ -870,7 +893,7 @@ export class Room {
 
     if (this.snapAcc >= SNAPSHOT_INTERVAL_MS) {
       this.snapAcc = 0;
-      this.broadcast(this.snapshot());
+      if(this.connections.size) this.broadcast(this.snapshot());
     }
 
     this.emit('tick', { time: this.time });
@@ -919,6 +942,7 @@ export class Room {
     }
     // 切枪即时事件 + 序号：客户端据此忽略早于切枪的旧快照
     if (slotBefore !== p.activeSlot) {
+      p.wasFiring=false;
       const previous = p.weapons.get(slotBefore);
       if(previous?.state==='reloading') previous.state=previous.ammo?'ready':'empty';
       p.switchSeq += 1;
@@ -934,7 +958,8 @@ export class Room {
 
   processWeapons(p) {
     const w = p.weapons.get(p.activeSlot);
-    const held = !!p.input.fire;
+    const held = !!(p.input.fire || p.edge.fire);
+    p.edge.fire=0;
     const fireNow = shouldFire(w?.def, held, !!p.wasFiring);
     p.wasFiring = held;
     if (!w) return;
@@ -1226,7 +1251,10 @@ export class Room {
       else p.weapons.delete(rec.slot);
       if (!rec.prev && p.activeSlot === rec.slot && p.weapons.has(1)) p.activeSlot = 1;
     }
-    // 若该武器已被后续购买覆盖，则只退钱不退枪
+    // Remove the refunded runtime from the stack as well as the visible slot.
+    for(const later of p.boughtItems.slice(idx+1)){
+      if(rec.runtime && later.prev===rec.runtime) later.prev=rec.prev;
+    }
     p.money = Math.min(MONEY_CAP, p.money + rec.cost);
     p.boughtItems.splice(idx, 1);
     this.sendTo(p.id, { type: 'refund_ok', item, money: p.money });
@@ -1340,6 +1368,9 @@ export class Room {
         h: Math.max(0, Math.ceil(p.hp)),
         mx: Math.max(1, Math.ceil(p.maxHp)),
         a: Math.max(0, Math.ceil(p.armor)),
+        slamming:p.slam?1:undefined,
+        reload:w?.state==='reloading'?Math.max(0,w.reloadEnd-this.time):undefined,
+        air:p.grounded?undefined:1,
         ft: p.isCrystalHunter ? 1 : p.isZombieKing ? 2 : p.isZombieServant ? 3 : 0,
         x: +p.pos.x.toFixed(2),
         y: +p.pos.y.toFixed(2),

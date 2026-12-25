@@ -283,3 +283,6 @@ export function shouldFire(def, held, wasHeld) {
   if (def?.auto || def?.melee) return true;
   return !wasHeld;
 }
+
+// Transformation only. Keep claws out of the purchase catalog.
+export const ZOMBIE_CLAW=Object.freeze({...BUILTIN_WEAPONS.fang,id:'zclaw',name:'尸爪',range:2.3,damage:34,fireRate:68,moveMult:1});

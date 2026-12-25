@@ -321,6 +321,12 @@ function chooseGoal(room, bot) {
       return { x: best.pos.x, z: best.pos.z, y: best.pos.y ?? 0 };
     }
   }
+  if(room.mode==='zombie' && !bot.isZombie && room.botSkill && room.healthBoxes.length) {
+    // Defenders rotate in two squads between resupply stations.
+    const stations=room.healthBoxes.filter(b=>b.available);
+    const index=(Math.floor(room.time/55)+Number(bot.id.slice(1))%2)%stations.length;
+    if(stations.length) return stations[index].pos;
+  }
   if(brain.memory?.until>room.time) return brain.memory;
   const nav=room.map.nav;
   const patrol=nav[Math.floor(Math.random()*nav.length)];
@@ -481,7 +487,7 @@ function engage(room, bot, enemy, distEnemy) {
     // 误差为 [-errScale/2, errScale/2] 均匀分布，实际平均偏量约 errScale/4。
     // 生化最不准；拆弹也明显降低，避免玩家被瞬间秒杀。
     const base = zombieMode
-      ? Math.min(0.5, 0.18 + distEnemy * 0.009)
+      ? Math.min(0.4, 0.13 + distEnemy * 0.007)
       : Math.min(0.34, 0.10 + distEnemy * 0.0055);
     const errScale = base * skill.err;
     b.aimErrX = (Math.random() - 0.5) * errScale;
@@ -525,8 +531,8 @@ function engage(room, bot, enemy, distEnemy) {
   if(adef?.melee){bot.input.mv[0]=distEnemy>1.25?1:0;bot.input.s=1;return}
   if(adef?.id==='longshot' || (room.botSkill && distEnemy>14)) bot.input.ads=1;
   if(room.mode==='sniper' && bot.grounded && Math.random()<.024) bot.input.j=1;
-  if (distEnemy < 4) bot.input.mv[1] = 1;
-  else if (distEnemy > 8) bot.input.mv[0] = 1;
+  if (distEnemy < (zombieMode?8:4)) bot.input.mv[1] = 1;
+  else if (distEnemy > (zombieMode?16:8)) bot.input.mv[0] = 1;
   bot.input.mv[b.strafeDir > 0 ? 3 : 2] = 1;
 }
 

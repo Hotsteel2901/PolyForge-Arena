@@ -1,7 +1,7 @@
 // 服务器玩家对象：创建、装备、生成、受伤、死亡。
 
 import { PHYS, TEAM, FINALE } from '../shared/constants.js';
-import { WeaponRuntime, BUILTIN_WEAPONS } from '../shared/weapons.js';
+import { WeaponRuntime, BUILTIN_WEAPONS, ZOMBIE_CLAW } from '../shared/weapons.js';
 import { applyArmor } from '../shared/math.js';
 import { PositionHistory } from './history.js';
 import { START_MONEY, MONEY_CAP, KILL_REWARD, ZOMBIE_KILL_REWARD, ZOMBIE_START_MONEY } from '../shared/economy.js';
@@ -85,8 +85,7 @@ export function giveLoadout(p, mode, team, weapons = null) {
   }
   if (p.isZombie) {
     // 4 爪击杀满血人类（100HP）：单爪伤害略低于人类满血，避免 2 爪秒杀过于惩罚
-    const claw = { ...BUILTIN_WEAPONS.fang, id: 'zclaw', name: '尸爪', range: 2.3, damage: 34, fireRate: 68, moveMult: 1 };
-    p.weapons.set(0, new WeaponRuntime(claw));
+    p.weapons.set(0, new WeaponRuntime(ZOMBIE_CLAW));
     p.activeSlot = 0;
     return;
   }
@@ -188,7 +187,11 @@ export function damagePlayer(room, shooter, victim, amount, info = {}) {
   // 规则表 friendlyFire=true 时（Mod 可开）同队也吃伤害。
   if (shooter && shooter !== victim && shooter.team === victim.team
       && room.modeCfg.teamBased && !room.rules?.friendlyFire) return null;
-  if (victim.isZombie) victim.slowTicks = PHYS.ZOMBIE_SLOW_TICKS;
+  if (victim.isZombie) victim.slowTicks = Math.max(victim.slowTicks||0,PHYS.ZOMBIE_SLOW_TICKS);
+  if(victim.slam && info.headshot) {
+    victim.slam=null;
+    room.broadcast({type:'slam_break'});
+  }
   // 变身倍率（琉璃猎人 / 尸王 / 尸仆 的伤害加成）× 全局规则倍率
   const mult = (shooter && shooter !== victim ? (shooter.damageMult ?? 1) : 1) * (room.rules?.damageMult ?? 1);
   const { damage, armor } = applyArmor(Math.round(amount * mult), victim.armor);
@@ -210,6 +213,7 @@ export function damagePlayer(room, shooter, victim, amount, info = {}) {
 export function killPlayer(room, killer, victim, info = {}) {
   if (!victim.alive) return;
   victim.alive = false;
+  if(victim.slam){victim.slam=null;room.broadcast({type:'slam_break'})}
   victim.deaths += 1;
   room.dropBomb(victim); // 携带者阵亡 → 炸弹掉落在死亡位置
   if (killer && killer !== victim) {

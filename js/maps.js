@@ -1,4 +1,5 @@
-import { facade, fittings } from './architecture.js';
+import { batch } from './fabrication.js';
+import { facade, fittings, landmarks } from './architecture.js';
 // 地图构建：由共享地图数据生成 Three.js 场景。
 // 材质/贴图按「地图 id」缓存，切图来回时不重复创建 canvas 与 GPU 纹理。
 
@@ -211,6 +212,7 @@ export function buildMapMesh(map, mode = "defusal") {
         break;
       }
       case 'sign': {
+        if(mode!=='defusal' || p.text==='H') break;
         const sign = buildSiteSign(p.text || '', p.color ?? 0x9fe6ff);
         sign.scale.setScalar(p.scale ?? 1);
         sign.position.set(p.pos.x, p.pos.y ?? 3, p.pos.z);
@@ -269,5 +271,6 @@ export function buildMapMesh(map, mode = "defusal") {
   }
 
   fittings(group,map);
+  batch(landmarks(group,map));
   return group;
 }

@@ -36,7 +36,7 @@ const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
 const C = (rt, rb, h, seg = 10) => new THREE.CylinderGeometry(rt, rb, h, seg);
 
 // ---------------- 玩家模型（统一严格朝向 -Z，与相机和 yaw=0 完全一致！） ----------------
-export function buildPlayer({ zombie = false, team = 1 } = {}) {
+export function buildPlayer({ zombie = false, team = 1, form = 0 } = {}) {
   const root = new THREE.Group();
   // 所有身体构件装入 rig，整体旋转 PI 让原 +Z 正面严格对齐到 -Z 前方；
   // 这样无论跑步摆腿、持枪瞄准、头盔护目镜、丧尸扑击，朝向与移动方向 100% 吻合。
@@ -47,13 +47,17 @@ export function buildPlayer({ zombie = false, team = 1 } = {}) {
   const skin = zombie ? 0x7b9656 : 0xd8a06a;
   const suit = zombie ? 0x3f5427 : team === 1 ? 0x1d5ca8 : 0xa63c1e;
   const suitDark = zombie ? 0x2b3b18 : team === 1 ? 0x143b6e : 0x6d2511;
-  const trim = zombie ? 0xa3e65c : team === 1 ? 0x62d4ff : 0xffaa4c;
+  const trim = form===2?0xff592c:form===1?0x84fffa:form===3?0xbd71ff:zombie ? 0xa3e65c : team === 1 ? 0x62d4ff : 0xffaa4c;
   const dark = zombie ? 0x222c17 : 0x1e252e;
   const metalMat = mat(0x5d6875, { metalness: 0.5, roughness: 0.4 });
   const parts = {};
 
   const B = shell;
-  const legGeo = { thigh: B(0.165, 0.42, 0.185), shin: B(0.145, 0.38, 0.165), boot: B(0.165, 0.125, 0.27) };
+  function limb(radius,height){
+    return new THREE.LatheGeometry([[0,-.5],[.66,-.5],[.84,-.42],[.94,-.04],[1,.26],[.87,.44],[.55,.5],[0,.5]]
+      .map(([x,y])=>new THREE.Vector2(x*radius,y*height)),12);
+  }
+  const legGeo = { thigh: limb(.102,.44), shin: limb(.087,.41), boot: B(0.165, 0.125, 0.27) };
   for (const [side, key] of [[-1, 'legL'], [1, 'legR']]) {
     const leg = new THREE.Group();
     leg.position.set(side * 0.115, 0.86, 0);
@@ -125,6 +129,11 @@ export function buildPlayer({ zombie = false, team = 1 } = {}) {
     add(head,shell(.136,.095,.076),mat(dark),0,.044,.154);
     for(let j=-1;j<=1;j++) add(head,shell(.08,.008,.012),metalMat,0,.042+j*.018,.192);
   }
+  if(form===2){
+    const crown=mat(trim,{emissive:0x9b200c});
+    for(let j=-2;j<=2;j++)add(head,new THREE.ConeGeometry(.036,.12-.012*Math.abs(j),7),crown,j*.058,.306-.016*Math.abs(j),-.036,-.4,0,-j*.26);
+    for(const side of [-1,1])add(torso,tube([[side*.23,.26,.1],[side*.29,.47,.02],[side*.24,.59,-.12]],.049),crown,0,0,0);
+  }
   rig.add(head);
   parts.head = head;
 
@@ -132,8 +141,8 @@ export function buildPlayer({ zombie = false, team = 1 } = {}) {
   for (const [side, key] of [[-1, 'armL'], [1, 'armR']]) {
     const arm = new THREE.Group();
     arm.position.set(side * 0.26, 1.28, 0);
-    add(arm, B(0.125, 0.26, 0.135), mat(suit), 0, -0.13, 0);
-    add(arm, B(0.112, 0.24, 0.122), mat(suitDark), 0, -0.36, 0);
+    add(arm, limb(.079,.30), mat(suit), 0, -0.13, 0);
+    add(arm, limb(.074,.27), mat(suitDark), 0, -0.36, 0);
     add(arm, B(0.102, 0.102, 0.112), mat(zombie ? skin : dark), 0, -0.50, 0);
     // 装甲肩垫 + 阵营色条
     add(arm, B(0.16, 0.095, 0.18), mat(trim, { roughness: 0.45 }), side * 0.025, 0.02, 0);
@@ -190,6 +199,22 @@ export function buildPlayer({ zombie = false, team = 1 } = {}) {
     if (o.isMesh) o.castShadow = true;
   });
   batch(rig);
+  // Both levels inherit the same animated bone. Only one is drawn.
+  root.userData.levels=[];
+  for(const [key,bone] of Object.entries(parts)){
+    const near=new THREE.Group(),far=new THREE.Group();
+    near.add(...bone.children.slice());
+    bone.add(near,far);
+    far.visible=false;
+    const leg=key.startsWith('leg'),arm=key.startsWith('arm');
+    if(leg || arm) add(far,C(leg?.105:.084,leg?.08:.06,leg?.85:.54,7),mat(suit),0,leg?-.43:-.27,0);
+    else if(key==='head'){
+      add(far,new THREE.SphereGeometry(.18,9,6),mat(suitDark),0,.14,0);
+      add(far,new THREE.BoxGeometry(.27,.066,.08),mat(trim),0,.14,.135);
+    }else if(key==='torso') add(far,C(.259,.19,.52,8),mat(suit),0,.25,0);
+    else add(far,new THREE.BoxGeometry(.08,.11,.65),gunMat,0,0,.08);
+    root.userData.levels.push({near,far});
+  }
   root.userData.parts = parts;
   root.userData.zombie = zombie;
   return root;
@@ -604,10 +629,10 @@ export function addHands(g, id) {
     if(side<0) g.userData.support=hand;
     g.add(hand);
     add(hand,shell(.058,.092,.082),fabric,0,0,0,.14);
-    const wrist=new THREE.Vector3(side*.11,-.115,.32);
+    const wrist=new THREE.Vector3(side*.19,-.26,.59);
     const sleeve=add(hand,new THREE.CylinderGeometry(.046,.067,wrist.length(),16),fabric,...wrist.clone().multiplyScalar(.5).toArray());
     sleeve.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),wrist.clone().normalize().negate());
-    for(const [t,r,h,m] of [[.2,.054,.044,guard],[.26,.055,.009,seam],[.36,.058,.014,guard]]){
+    for(const [t,r,h,m] of [[.1,.054,.044,guard],[.14,.055,.009,seam],[.19,.058,.014,guard]]){
       const cuff=add(hand,new THREE.CylinderGeometry(r,r,h,18),m,...wrist.clone().multiplyScalar(t).toArray());
       cuff.quaternion.copy(sleeve.quaternion);
     }
@@ -631,7 +656,7 @@ export function buildCrate(c) {
   const colors = [0x8c6f3e, 0x6c593c, 0x52626e];
   const g = new THREE.Group();
   const body = new THREE.Mesh(
-    new THREE.BoxGeometry(w, h, d),
+    shell(w, h, d),
     new THREE.MeshStandardMaterial({ color: colors[hash], roughness: 0.82, metalness: hash === 2 ? 0.35 : 0.08 })
   );
   body.castShadow = true;
@@ -645,11 +670,15 @@ export function buildCrate(c) {
   const botBand = new THREE.Mesh(new THREE.BoxGeometry(w + 0.04, 0.08, d + 0.04), trimM);
   botBand.position.y = -h / 2 + 0.04;
   g.add(botBand);
-  const edges = new THREE.LineSegments(
-    new THREE.EdgesGeometry(body.geometry),
-    new THREE.LineBasicMaterial({ color: 0x161c22, transparent: true, opacity: 0.55 })
-  );
-  g.add(edges);
+  for(const side of [-1,1]){
+    for(const sign of [-1,1]){
+      add(g,shell(.068,h-.12,.068),trimM,sign*(w/2-.13),0,side*(d/2-.05));
+      add(g,shell(.068,h-.12,.068),trimM,side*(w/2-.05),0,sign*(d/2-.13));
+    }
+    add(g,shell(w*.32,.14,.04),trimM,0,h*.25,side*d*.5);
+    add(g,shell(.04,.14,d*.32),trimM,side*w*.5,h*.25,0);
+  }
+  batch(g);
   g.position.set((c.min.x + c.max.x) / 2, (c.min.y + c.max.y) / 2, (c.min.z + c.max.z) / 2);
   return g;
 }
@@ -686,7 +715,8 @@ export function buildPillar(c) {
   const r = Math.max(0.3, (c.max.x - c.min.x) / 2);
   const g = new THREE.Group();
   const col = new THREE.Mesh(
-    new THREE.CylinderGeometry(r * 0.86, r * 0.96, h, 14),
+    new THREE.LatheGeometry([[.94,0],[.94,.13],[.8,.17],[.8,.22],[.88,.24],[.88,.78],[.8,.81],[.8,.87],[.94,.9],[.94,1]]
+      .map(([x,y])=>new THREE.Vector2(x*r,(y-.5)*h)),24),
     new THREE.MeshStandardMaterial({ color: 0xadb8c2, roughness: 0.52, metalness: 0.25 })
   );
   col.position.y = h / 2;
@@ -701,6 +731,8 @@ export function buildPillar(c) {
   const cap = new THREE.Mesh(new THREE.BoxGeometry(r * 2.0, 0.22, r * 2.0), capMat);
   cap.position.y = h - 0.11;
   g.add(cap);
+  for(const y of [.12,.23,.79,.9]) add(g,C(.96*r,.96*r,.075,24),capMat,0,y*h,0);
+  batch(g);
   g.position.set((c.min.x + c.max.x) / 2, c.min.y, (c.min.z + c.max.z) / 2);
   return g;
 }

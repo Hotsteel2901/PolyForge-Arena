@@ -10,7 +10,7 @@
 const RADIUS = 0.36;   // 玩家半宽（略大于 PHYS.HALF，留出贴墙余量）
 const HEIGHT = 1.8;   // 站立高度（略小于 PHYS.STAND_H）
 const GRID = 1.5;      // 采样间距
-const LINK_DY = 0.45;  // 最大高差（台阶 0.4 可通行）
+const LINK_DY = 0.40001;  // 最大高差（台阶 0.4 可通行）
 
 function overlaps(box, c) {
   return box.min.x < c.max.x - 0.02 && box.max.x > c.min.x + 0.02
