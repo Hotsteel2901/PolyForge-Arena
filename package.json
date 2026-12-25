@@ -10,7 +10,9 @@
     "gallery": "node tests/gallery.mjs",
     "session": "node tests/session.mjs",
     "bench": "node tests/bench.mjs",
-    "lint": "eslint js host shared mods tests"
+    "lint": "eslint js host shared mods tests",
+    "mobile": "node tests/mobile.mjs",
+    "layout": "node tests/touch-layout.mjs"
   },
   "devDependencies": {
     "eslint": "^10.0.0",
