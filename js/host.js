@@ -1,3 +1,4 @@
+import { MAPS } from '../shared/maps/index.js';
 // 宿主控制器：在房主浏览器 tab 内运行权威模拟（state-sync）。
 // 复刻原 server/index.js 的消息路由与加入流程，但“连接”被替换为：
 //   - 远程玩家 → VibeHub room.send(msg, peerId)
@@ -21,9 +22,9 @@ export class Host {
   }
 
   async init({ name, mode, team, mapId, bots, botSkill }) {
-    const m = MODES[mode] ? mode : 'defusal';
+    const m = Object.hasOwn(MODES,mode) ? mode : 'defusal';
     const botCount = Number.isFinite(+bots) ? Math.max(0, Math.min(10, +bots)) : CONFIG.bots;
-    const chosenMap = mapId && mapId !== 'auto' ? mapId : (DEFAULT_MAP[m] || 'vertex');
+    const chosenMap = Object.hasOwn(MAPS,mapId) ? mapId : (DEFAULT_MAP[m] || 'vertex');
     const room = new Room({
       id: this.net.offline ? 'offline' : 'p2p',
       mode: m,
@@ -35,6 +36,7 @@ export class Host {
     });
     this.room = room;
     await room.start(); // 浏览器版 mods 加载 → 填 Bot → 开局/购买阶段 → 30Hz 主循环
+    if(room.stopped) return;
     // 房主本人作为玩家加入（本地回环）
     this.handleJoin({ name, mode: m, team }, this.net.peerId);
     // 联机房主才上架房间供快速匹配（quickJoin 读取 open/max/mode 等元数据）。
@@ -63,6 +65,17 @@ export class Host {
 
   // 消息路由（复刻 server/index.js switch）
   handleMessage(msg, fromId) {
+    if(!msg || typeof msg!=='object' || !this.room || this.room.stopped) return;
+    if(msg.type!=='input'){
+      if(JSON.stringify(msg).length>8192)return;
+      const peer=this.playerFor(fromId);
+      if(!peer && msg.type!=='join')return;
+      if(peer){
+        const now=performance.now();
+        if(!peer.rate || now-peer.rate.start>=1000) peer.rate={start:now,count:0};
+        if(++peer.rate.count>24)return;
+      }
+    }
     switch (msg.type) {
       case 'join':
         this.handleJoin(msg, fromId);
@@ -124,11 +137,11 @@ export class Host {
       const pid = this.peerToPlayer.get(fromId);
       const p = this.room?.players.get(pid);
       if (p && this.room.connections.has(pid)) {
-        this.sendWelcome(p, fromId, MODES[msg.mode] ? msg.mode : 'defusal');
+        this.sendWelcome(p, fromId, this.room.mode);
       }
       return;
     }
-    const mode = MODES[msg.mode] ? msg.mode : 'defusal';
+    const mode = this.room.mode;
     const teamPref = msg.team === 'ct' || msg.team === 't' ? msg.team : 'random';
     const name = String(msg.name || '战士').slice(0, 16).trim() || '战士';
     const room = this.room;
@@ -184,14 +197,16 @@ export class Host {
   handleInput(msg, fromId) {
     const p = this.playerFor(fromId);
     if (!p) return;
+    if(!p.alive || !Number.isSafeInteger(msg.seq) || msg.seq<0 || msg.seq<=(p.lastInputSeq??-1))return;
     const now = Date.now();
     if (now - (this.lastInputAt.get(fromId) || 0) < 8) return; // 输入节流
     this.lastInputAt.set(fromId, now);
+    p.lastInputSeq=msg.seq;
     const room = this.room;
     p.inputAt = room.time;
     const mv = Array.isArray(msg.mv) && msg.mv.length === 4 ? msg.mv.map((v) => (v ? 1 : 0)) : [0, 0, 0, 0];
     // 边沿动作合并进累加器，避免被后续输入帧在 tick 前覆盖
-    if (Number.isFinite(msg.sw) && msg.sw >= 0) p.edge.sw = msg.sw;
+    if (Number.isInteger(msg.sw) && msg.sw >= 0 && msg.sw<=3) p.edge.sw = msg.sw;
     if (msg.swd) p.edge.swd = (p.edge.swd || 0) + (msg.swd > 0 ? 1 : -1);
     if (msg.r) p.edge.r = 1;
     if (msg.j) p.edge.j = 1;
@@ -201,7 +216,7 @@ export class Host {
       j: msg.j ? 1 : 0,
       s: msg.s ? 1 : 0,
       c: msg.c ? 1 : 0,
-      yaw: Number.isFinite(msg.yaw) ? msg.yaw : p.yaw,
+      yaw: Number.isFinite(msg.yaw) ? msg.yaw%(2*Math.PI) : p.yaw,
       pitch: Number.isFinite(msg.pitch) ? Math.max(-1.55, Math.min(1.55, msg.pitch)) : p.pitch,
       fire: msg.fire ? 1 : 0,
       ads: msg.ads ? 1 : 0,

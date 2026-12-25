@@ -15,7 +15,7 @@ import { Hud } from './hud.js';
 import { Sfx } from './audio.js';
 import { DnB } from './music.js';
 import { setupTouch } from './touch.js';
-import { loadClientMods, dispatchMods } from './mods.js';
+import { loadClientMods, dispatchMods, unloadMods } from './mods.js';
 import { CONFIG, resolveWork, VIBE_WORK_PLACEHOLDER } from './config.js';
 import { MAPS } from '../shared/maps/index.js';
 import { MODE_LABEL, PHYS, ZOMBIE_BOOST_SPEED } from '../shared/constants.js';
@@ -138,12 +138,14 @@ function applySettings() {
   input.adsMode = settings.adsMode || 'hold';
   input.sprintMode = settings.sprintMode || 'hold';
   sfx.setVolume(settings.vol);
+  effects.maxItems=({low:80,medium:180,high:320,ultra:420})[settings.quality]||320;
   renderer.applySettings({ shadow: settings.shadow, quality: settings.quality, colorStyle: settings.colorStyle || 'classic' });
   document.body.classList.toggle('touch-lefthand', !!settings.leftHand);
   document.documentElement.style.setProperty('--btn-opacity', String(settings.btnOpacity ?? 0.9));
   hud.setCrosshairColor(settings.crosshair || '#dcffe6');
   hud.haptics = !!settings.haptics;
   document.documentElement.style.setProperty('--btn-scale', String(settings.btnScale ?? 1));
+  if(state.mapGroup) renderer.configureMap(state.mapGroup);
   const fpsEl = $('fps');
   if (fpsEl) fpsEl.classList.toggle('hidden', !settings.fps);
 }
@@ -197,7 +199,7 @@ function bindSettingsUI() {
   // 军备竞赛是自由混战：隐藏阵营选择，避免给了选项却无效
   $('mode-select').onchange = (e) => {
     const teamRow = $('team-select').closest('.menu-row');
-    if (teamRow) teamRow.classList.toggle('hidden', e.target.value === 'gungame');
+    if (teamRow) teamRow.classList.toggle('hidden', !modeCfg(e.target.value).teamBased);
   };
   $('settings-btn').onclick = () => {
     $('menu').classList.add('hidden');
@@ -232,7 +234,7 @@ function renderAuth(user) {
   const onVibeApps = /(^|\.)vibeapps\.lumigrav\.space$/.test(location.hostname);
   $('auth-status').textContent = logged
     ? `已登录：${user.name || user.id}`
-    : (onVibeApps ? '未登录（请先登录后再进入对局）' : '本地环境无法登录/联机，请打开已部署地址');
+    : (onVibeApps ? '未登录（请先登录后再进入对局）' : '可使用中继、同设备频道或离线练习');
   if (logged && user.name) $('name-input').value = user.name;
   refreshMyStats();
 }
@@ -260,6 +262,10 @@ async function refreshMyStats() {
 function bindAuthUI() {
   $('login-btn').onclick = () => initVibe().then((v) => v.login()).catch((err) => hud.toast('登录失败：' + (err?.message || '网络错误')));
   $('logout-btn').onclick = () => { if (net.vibe) net.vibe.logout(); };
+  if(['localhost','127.0.0.1'].includes(location.hostname)) {
+    renderAuth(null);
+    return;
+  }
   initVibe()
     .then((vibe) => {
       vibe.onAuthChange((user) => renderAuth(user));
@@ -287,7 +293,7 @@ async function connect() {
   $('menu').classList.add('hidden');
   $('loading').classList.remove('hidden');
   try {
-    if (relayMode !== 'relay') {
+    if (!['relay','local'].includes(relayMode)) {
       $('loading-text').textContent = '初始化 VibeHub…';
       try {
         await initVibe();
@@ -346,6 +352,7 @@ async function connectOffline() {
   try {
     if (net.connected || net.host) net.leave(); // 清掉可能残留的联机状态
     net.offline = true;
+    net.transport = 'offline';
     net.connected = false;
     net.isHost = true;
     net.peerId = 'offline-local';
@@ -411,6 +418,7 @@ function enterGame(welcome) {
   applySettings();
   state.mapGroup = buildMapMesh(state.map, state.mode);
   renderer.scene.add(state.mapGroup);
+  renderer.configureMap(state.mapGroup);
   rebuildViewmodel('k9');
   renderer.scene.add(renderer.camera);
   renderer.setupViewmodelLight();
@@ -463,7 +471,9 @@ function enterGame(welcome) {
     }
   }
 
+  const session = state.selfId;
   loadClientMods({ net, hud, state, settings }).then((mods) => {
+    if(!state.inGame || session!==state.selfId) return unloadMods(mods);
     state.mods = mods;
   });
 }
@@ -537,6 +547,11 @@ function openMobileChat() {
 }
 
 function backToMenu() {
+  unloadMods(state.mods);
+  state.mods=[];
+  registerModWeapons([]);
+  input.reset();
+  effects.clear();
   state.snap = null;
   state.connected = false;
   state.inGame = false;
@@ -561,22 +576,22 @@ function backToMenu() {
   state.pendingLocal = null;
   state.lastSwitchSeq = 0;
   if (state.mapGroup) {
-    renderer.scene.remove(state.mapGroup);
+    release(state.mapGroup);
     state.mapGroup = null;
   }
-  for (const vm of Object.values(state.viewmodels)) renderer.camera.remove(vm);
+  for (const vm of Object.values(state.viewmodels)) release(vm);
   state.viewmodels = {};
   state.viewmodel = null;
   if (state.bombMesh) {
-    renderer.scene.remove(state.bombMesh);
+    release(state.bombMesh);
     state.bombMesh = null;
   }
   for (const rec of state.players.values()) {
-    renderer.scene.remove(rec.mesh);
-    if (rec.tag) renderer.scene.remove(rec.tag);
+    release(rec.mesh);
+    if (rec.tag) release(rec.tag);
   }
   state.players.clear();
-  state.touchUI?.remove();
+  state.touchUI?.dispose();
   state.touchUI = null;
   $('hud').classList.add('hidden');
   $('menu').classList.remove('hidden');
@@ -587,8 +602,8 @@ function backToMenu() {
 // ---------------- 战绩持久化（低频，符合数据分层） ----------------
 function persistMatch(msg) {
   const my = state.self;
-  const myTeam = my.team === 1 ? (state.mode === 'defusal' ? 'CT' : 'HUMAN') : (state.mode === 'defusal' ? 'T' : 'ZOMBIE');
-  const won = msg.winner === myTeam;
+  const myTeam = my.team === 1 ? (state.mode !== 'zombie' ? 'CT' : 'HUMAN') : (state.mode !== 'zombie' ? 'T' : 'ZOMBIE');
+  const won = state.modeCfg.teamBased ? msg.winner === myTeam : msg.winnerId === state.selfId;
   // 玩家战绩 → vibe.save（本人读写）
   if (net.vibe?.isLoggedIn && net.vibe.isLoggedIn()) {
     net.vibe.save.get('stats')
@@ -620,11 +635,6 @@ function persistMatch(msg) {
 
 // ---------------- 事件接线 ----------------
 function wireEvents() {
-  net.on('*', (msg) => {
-    if (msg.type !== 'state' && state.mods.length) {
-      dispatchMods(state.mods, msg.type, msg);
-    }
-  });
   // 客户端 Mod 可以订阅任意协议消息（kill/damage/hit/shot_fx/round_* …）
   net.on('*', (msg) => dispatchMods(state.mods, msg && msg.type, msg));
   net.on('welcome', (msg) => enterGame(msg));
@@ -667,7 +677,6 @@ function wireEvents() {
       sfx.kill();
       hud.killConfirm(msg.headshot, msg.weapon);
     }
-    dispatchMods(state.mods, 'kill', msg);
   });
   net.on('damage', (msg) => {
     hud.damageFlash();
@@ -684,14 +693,12 @@ function wireEvents() {
     } else if (msg.from === state.selfId) {
       hud.damageDirection(0);
     }
-    dispatchMods(state.mods, 'damage', msg);
   });
   net.on('hit', (msg) => {
     hud.hitmarker(msg.headshot);
     sfx.hit(msg.headshot);
     if (msg.headshot) sfx.ding();
     hud.damageNumber(msg.dmg, msg.headshot);
-    dispatchMods(state.mods, 'hit', msg);
   });
   // 他人开火：曳光弹 + 枪口焰 + 空间化枪声 + 近失弹呼啸
   net.on('shot_fx', (msg) => {
@@ -741,14 +748,12 @@ function wireEvents() {
     effects.explosion(msg.pos);
     sfx.explosion(msg.pos);
     if (state.self.alive && distance(state.self.pos, msg.pos) < 12) hud.damageFlash();
-    dispatchMods(state.mods, 'explosion', msg);
   });
   net.on('bomb_planted', (msg) => {
     hud.hideUseProgress();
     hud.banner('炸弹已安放！', 'CT 方请立即拆除（E）');
     sfx.plant();
     effects.plantBeacon(msg.pos);
-    dispatchMods(state.mods, 'bomb_planted', msg);
   });
   net.on('bomb_pickup', () => {
     hud.toast('已拾取炸弹，前往安放点按 E 安放');
@@ -761,14 +766,12 @@ function wireEvents() {
     hud.hideUseProgress();
     hud.banner('炸弹已拆除！', 'CT 方获胜');
     sfx.defuse();
-    dispatchMods(state.mods, 'bomb_defused', msg);
   });
   net.on('bomb_exploded', (msg) => {
     hud.hideUseProgress();
     hud.banner('炸弹爆炸！', 'T 方获胜');
     sfx.explosion();
     effects.explosion(msg.pos);
-    dispatchMods(state.mods, 'bomb_exploded', msg);
   });
   net.on('round_start', (msg) => {
     hud.hideUseProgress();
@@ -776,7 +779,6 @@ function wireEvents() {
     hud.banner(cfg.rounds ? `第 ${msg.round} 回合开始` : '对局开始', MODE_LABEL[state.mode]);
     if (state.mode === 'defusal') hud.toast('购买结束，回合开始');
     sfx.roundStart();
-    dispatchMods(state.mods, 'round_start', msg);
   });
   net.on('buy_phase', (msg) => {
     hud.hideUseProgress();
@@ -785,8 +787,8 @@ function wireEvents() {
   });
   net.on('round_end', (msg) => {
     hud.hideUseProgress();
-    const ffa = state.mode === 'gungame';
-    const myTeam = state.mode === 'defusal' || state.mode === 'tdm'
+    const ffa = !state.modeCfg.teamBased;
+    const myTeam = state.mode !== 'zombie'
       ? (state.self.team === 1 ? 'CT' : 'T')
       : (state.self.team === 1 ? 'HUMAN' : 'ZOMBIE');
     const win = ffa ? msg.winnerId === state.selfId : msg.winner === myTeam;
@@ -798,18 +800,15 @@ function wireEvents() {
       : `${modeCfg(state.mode).label} 结束 · ${reasonText(msg.reason)}`;
     hud.banner(winnerText(msg), subtitle, win);
     sfx.roundEnd(!!win);
-    dispatchMods(state.mods, 'round_end', msg);
   });
   net.on('match_end', (msg) => {
     hud.banner('比赛结束', `胜者：${msg.winnerName || msg.winner}`);
     sfx.roundEnd(true);
     persistMatch(msg);
-    dispatchMods(state.mods, 'match_end', msg);
   });
   // 军备竞赛：开局阶梯 / 升级 / 夺冠
   net.on('rules', (msg) => {
     state.rules = msg.rules || state.rules;
-    dispatchMods(state.mods, 'rules', msg);
   });
   net.on('gg_start', (msg) => {
     state.ggLadder = msg.ladder || state.ggLadder;
@@ -824,7 +823,6 @@ function wireEvents() {
     } else {
       hud.addKillFeed({ type: 'sys', text: `${msg.name || '玩家'} 升到 Lv ${msg.level + 1}` });
     }
-    dispatchMods(state.mods, 'gg_level', msg);
   });
   net.on('gg_win', (msg) => {
     hud.banner(`${msg.name || '玩家'} 用匕首夺冠`, '军备竞赛结束');
@@ -835,11 +833,9 @@ function wireEvents() {
       hud.banner('你被感染了！', '成为僵尸，感染所有人类');
       sfx.zombie();
     }
-    dispatchMods(state.mods, 'infected', msg);
   });
   net.on('chat', (msg) => {
     hud.addChat(msg.name, msg.text, msg.system);
-    dispatchMods(state.mods, 'chat', msg);
   });
   net.on('player_joined', (msg) => {
     hud.addChat('系统', `${msg.name} 加入了房间`, true);
@@ -848,8 +844,8 @@ function wireEvents() {
     hud.addChat('系统', `${msg.name} 离开了房间`, true);
     const rec = state.players.get(msg.id);
     if (rec) {
-      renderer.scene.remove(rec.mesh);
-      if (rec.tag) renderer.scene.remove(rec.tag);
+      release(rec.mesh);
+      if (rec.tag) release(rec.tag);
       state.players.delete(msg.id);
     }
   });
@@ -871,7 +867,6 @@ function wireEvents() {
     if (msg.servants > 0) parts.push(`${msg.servants} 只尸仆`);
     hud.banner('琉璃决战 · 不死不休', (parts.length ? parts.join(' · ') : '最终决战') + ' · 死亡不再复活');
     sfx.roundStart();
-    dispatchMods(state.mods, 'finale_start', msg);
   });
   net.on('zombie_boost', () => {
     hud.toast('丧尸加速！F 技能冷却 20 秒');
@@ -928,6 +923,7 @@ function wireEvents() {
   });
   // 诊断计数器：各武器实际射速（房主 shot 事件）
   net.on('switch', (msg) => {
+    if (msg.seq != null && msg.seq < state.lastSwitchSeq) return;
     state.lastSwitchSeq = msg.seq ?? state.lastSwitchSeq;
     if (msg.slot === 2 && msg.w) state.selfPrimaryId = msg.w;
     if (state.pendingLocal && msg.w === state.pendingLocal.w) state.pendingLocal = null; // 房主已确认
@@ -1041,7 +1037,7 @@ function handleState(msg) {
       rec.next = e;
       rec.t0 = performance.now();
       if (rec.zombie !== !!e.zb || rec.team !== e.t) {
-        renderer.scene.remove(rec.mesh);
+        release(rec.mesh);
         const mesh = buildPlayer({ zombie: !!e.zb, team: e.t });
         mesh.position.set(e.x, e.y, e.z);
         renderer.scene.add(mesh);
@@ -1090,8 +1086,8 @@ function handleState(msg) {
   // 快照里没出现的玩家（离房/换图）直接清理
   for (const [id, rec] of state.players) {
     if (!seen.has(id)) {
-      renderer.scene.remove(rec.mesh);
-      if (rec.tag) renderer.scene.remove(rec.tag);
+      release(rec.mesh);
+      if (rec.tag) release(rec.tag);
       state.players.delete(id);
     }
   }
@@ -1113,7 +1109,7 @@ function handleState(msg) {
   }
   for (const [id, m] of state.grenadeMeshes) {
     if (!projSeen.has(id)) {
-      renderer.scene.remove(m);
+      release(m);
       state.grenadeMeshes.delete(id);
     }
   }
@@ -1124,7 +1120,7 @@ function handleState(msg) {
   if (b) {
     if (b.carried) {
       if (state.bombMesh) {
-        renderer.scene.remove(state.bombMesh);
+        release(state.bombMesh);
         state.bombMesh = null;
       }
     } else {
@@ -1136,7 +1132,7 @@ function handleState(msg) {
       state.bombMesh.userData.planted = !!b.planted;
     }
   } else if (state.bombMesh) {
-    renderer.scene.remove(state.bombMesh);
+    release(state.bombMesh);
     state.bombMesh = null;
   }
 
@@ -1628,6 +1624,12 @@ function updateViewmodelAnim(s, vm, dt, adsT, active, scoped, frame) {
   nY -= .18 * raise;
   rotX -= .42 * raise;
 
+  state.inspect = THREE.MathUtils.damp(state.inspect||0,
+    input.keys.has('KeyV') && !rl && !frame.fire && !frame.ads && !movingNow ? 1:0,9,dt);
+  nX -= .17*state.inspect;
+  nY += .125*state.inspect;
+  rotY += .96*state.inspect;
+  rotZ -= .33*state.inspect;
   if (swingPose) {
     // 近战挥砍幅度不受开镜插值影响（近战不参与开镜）
     nX += swingPose.px;
@@ -1883,10 +1885,10 @@ function fireVisuals(frame) {
 let lastFrame = performance.now();
 function loop(now) {
   requestAnimationFrame(loop);
-  const dt = Math.min(0.1, (now - lastFrame) / 1000);
+  const elapsed = (now-lastFrame)/1000;
+  const dt = Math.min(0.1, elapsed);
   lastFrame = now;
   if (!state.inGame || state.paused) {
-    renderer.render();
     return;
   }
   const frame = updateSelf(dt, now);
@@ -1943,12 +1945,26 @@ function loop(now) {
   hud.setStatus(net.connected);
   // FPS：每 0.5s 结算一次，避免每帧改 DOM
   state.frames = (state.frames || 0) + 1;
-  state.fpsT = (state.fpsT || 0) + dt;
+  state.fpsT = (state.fpsT || 0) + elapsed;
+  if(settings.fps){
+    const samples=state.frameTimes??=[];
+    samples.push(elapsed*1000);
+    if(samples.length>240)samples.shift();
+  }
   if (state.fpsT >= 0.5) {
     state.fps = Math.round(state.frames / state.fpsT);
     state.frames = 0;
     state.fpsT = 0;
-    if (settings.fps) hud.setFps(state.fps, net.isHost);
+    renderer.adapt(state.fps);
+    if (settings.fps) {
+      const info=renderer.renderer.info.render;
+      const samples=[...state.frameTimes].sort((a,b)=>a-b);
+      const p=q=>samples[Math.floor(q*samples.length)].toFixed(1);
+      const room=net.host?.room;
+      hud.setFps(state.fps,net.isHost);
+      $('fps').textContent += ' · P95/P99 '+p(.95)+'/'+p(.99)+' ms · '+info.calls+' calls · '+info.triangles+
+        ' △ · FX '+effects.items.length+' · '+net.transport+(room?' · Bot '+room.countBots()+' · Tick '+(room.stepMs||0).toFixed(2)+' ms':'');
+    }
   }
   if (state.buyOpen && now - state.lastBuyRenderAt > 250) {
     state.lastBuyRenderAt = now;
@@ -2077,7 +2093,7 @@ function toggleBuy() {
     sfx.click();
     return;
   }
-  if (state.mode === 'tdm' || state.mode === 'gungame') {
+  if (!state.modeCfg.buy && state.mode!=='zombie') {
     hud.toast('该模式没有商店，武器随复活/升级自动发放');
     sfx.click();
     return;
@@ -2123,20 +2139,35 @@ function closeBuy() {
   if (!hud.chatOpen) input.requestLock();
 }
 
+function release(object) {
+  object.removeFromParent();
+  object.traverse(o=>{
+    if(o.isInstancedMesh) o.dispose();
+    if(!o.isSprite) o.geometry?.dispose();
+    if(o.material && !o.material.userData.shared){
+      if(o.material.map && !o.material.map.userData.cached) o.material.map.dispose();
+      o.material.dispose();
+    }
+  });
+}
+
 function rebuildMap(msg) {
-  if (state.mapGroup) renderer.scene.remove(state.mapGroup);
+  effects.clear();
+  if (state.mapGroup) release(state.mapGroup);
   state.map = MAPS[msg.map] || state.map;
+  sfx.startAmbient(state.map.ambient || "outdoor");
   // 天空/雾/光照都是按地图配置的，换图必须一起换，否则会沿用上一张图的氛围
   renderer.setupSky(state.map.sky);
   renderer.setupLights(state.map);
   state.mapGroup = buildMapMesh(state.map, state.mode);
   renderer.scene.add(state.mapGroup);
+  renderer.configureMap(state.mapGroup);
   if (state.bombMesh) {
-    renderer.scene.remove(state.bombMesh);
+    release(state.bombMesh);
     state.bombMesh = null;
   }
   for (const [id, m] of state.grenadeMeshes) {
-    renderer.scene.remove(m);
+    release(m);
     state.grenadeMeshes.delete(id);
   }
   hud.toast(`地图切换：${msg.mapName}`);

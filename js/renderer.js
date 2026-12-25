@@ -34,6 +34,9 @@ export class Renderer {
   setupSky({ top, bottom, fog, near: skyNear = 24, far: skyFar = 165 }) {
     if (this.sky) {
       this.scene.remove(this.sky);
+      this.sky.material.map.dispose();
+      this.sky.material.dispose();
+      this.sky.geometry.dispose();
       this.sky = null;
     }
     const c = document.createElement('canvas');
@@ -92,8 +95,9 @@ export class Renderer {
       eq.mapping = THREE.EquirectangularReflectionMapping;
       eq.colorSpace = THREE.SRGBColorSpace;
       const pmrem = new THREE.PMREMGenerator(this.renderer);
-      const env = pmrem.fromEquirectangular(eq).texture;
-      if (this.envMap) this.envMap.dispose();
+      this.envTarget?.dispose();
+      this.envTarget=pmrem.fromEquirectangular(eq);
+      const env=this.envTarget.texture;
       this.envMap = env;
       this.scene.environment = env;
       this.scene.environmentIntensity = 0.68;
@@ -107,7 +111,7 @@ export class Renderer {
 
   setupLights(map = null) {
     if (this.hemi) this.scene.remove(this.hemi);
-    if (this.sun) this.scene.remove(this.sun);
+    if (this.sun) {this.scene.remove(this.sun,this.sun.target);this.sun.shadow.dispose()}
     if (this.rim) this.scene.remove(this.rim);
     if (this.ambient) this.scene.remove(this.ambient);
     const L = (map && map.lighting) || {};
@@ -116,8 +120,8 @@ export class Renderer {
 
     this.sun = new THREE.DirectionalLight(L.sunColor ?? 0xfff2d6, L.sun ?? 2.45);
     this.sun.position.set(42, 56, 26);
-    this.sun.castShadow = true;
-    const sz = this.quality === 'ultra' ? 2048 : this.quality === 'high' ? 2048 : this.quality === 'medium' ? 1024 : 512;
+    this.sun.castShadow = this.renderer.shadowMap.enabled;
+    const sz = this.quality === 'ultra' ? 3072 : this.quality === 'high' ? 2048 : this.quality === 'medium' ? 1024 : 512;
     this.sun.shadow.mapSize.set(sz, sz);
     this.sun.shadow.camera.left = -54;
     this.sun.shadow.camera.right = 54;
@@ -142,13 +146,16 @@ export class Renderer {
   applySettings({ shadow = true, quality = 'high', colorStyle = 'classic' } = {}) {
     this.quality = quality;
     this.colorStyle = colorStyle;
+    shadow=shadow && quality!=='low';
     this.renderer.shadowMap.enabled = shadow;
     if (this.sun) this.sun.castShadow = shadow;
     const ratio = quality === 'ultra' ? Math.min(devicePixelRatio || 1, 2)
       : quality === 'high' ? Math.min(devicePixelRatio || 1, 1.75)
-        : quality === 'medium' ? 1.35 : 1;
+        : quality === 'medium' ? Math.min(devicePixelRatio,1.35) : .9;
+    this.ceilingRatio=ratio;
+    this.slow=0;
     this.renderer.setPixelRatio(ratio);
-    const size = quality === 'ultra' ? 2048 : quality === 'high' ? 2048 : quality === 'medium' ? 1024 : 512;
+    const size = quality === 'ultra' ? 3072 : quality === 'high' ? 2048 : quality === 'medium' ? 1024 : 512;
     if (this.sun) {
       this.sun.shadow.mapSize.set(size, size);
       if (this.sun.shadow.map) this.sun.shadow.map.dispose();
@@ -168,6 +175,24 @@ export class Renderer {
       this.renderer.toneMappingExposure = 1.06;
       this.canvas.style.filter = '';
     }
+  }
+
+  configureMap(group){
+    let count=0;
+    for(const obj of group.children){
+      if(obj.isPointLight) obj.visible=++count<=({low:0,medium:2,high:4,ultra:4}[this.quality]);
+      if(obj.userData.detail) obj.visible=this.quality!=='low';
+    }
+  }
+
+  adapt(fps){
+    if(this.quality==='ultra')return;
+    this.slow=fps<38?Math.max(0,this.slow)+1:fps>56?Math.min(0,this.slow)-1:0;
+    if(this.slow<3 && this.slow>-8)return;
+    const ratio=this.renderer.getPixelRatio();
+    const next=THREE.MathUtils.clamp(ratio+(this.slow>0?-.12:.08),.65,this.ceilingRatio);
+    if(next!==ratio)this.renderer.setPixelRatio(next);
+    this.slow=0;
   }
 
   setupViewmodelLight() {

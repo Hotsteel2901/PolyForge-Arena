@@ -18,6 +18,7 @@ export function mat(color, opts = {}) {
       opacity: opts.opacity ?? 1,
     }));
   }
+  matCache.get(key).userData.shared=true;
   return matCache.get(key);
 }
 
@@ -556,6 +557,7 @@ export function buildViewmodel(id) {
     let m = remap.get(o.material);
     if (!m) {
       m = o.material.clone();
+      m.userData.shared=false;
       const hasStrongEmissive = m.emissive && (m.emissive.r + m.emissive.g + m.emissive.b > 0.1);
       if (m.emissive && !hasStrongEmissive) {
         m.emissive = new THREE.Color(m.color).multiplyScalar(0.28);

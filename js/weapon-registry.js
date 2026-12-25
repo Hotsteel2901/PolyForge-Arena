@@ -4,16 +4,17 @@
 
 import { BUILTIN_WEAPONS } from '../shared/weapons.js';
 
-const MOD_WEAPONS = {};
+const MOD_WEAPONS = new Map();
 
 export function registerModWeapons(defs) {
+  MOD_WEAPONS.clear();
   for (const d of defs || []) {
-    if (d && d.id) MOD_WEAPONS[d.id] = d;
+    if (d?.id && !Object.hasOwn(BUILTIN_WEAPONS,d.id)) MOD_WEAPONS.set(d.id,d);
   }
 }
 
 export function weaponDef(id) {
-  return MOD_WEAPONS[id] || BUILTIN_WEAPONS[id];
+  return MOD_WEAPONS.get(id) || (Object.hasOwn(BUILTIN_WEAPONS,id) ? BUILTIN_WEAPONS[id] : undefined);
 }
 
 export function weaponName(id) {

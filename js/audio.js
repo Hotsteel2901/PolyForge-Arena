@@ -22,6 +22,13 @@ export class Sfx {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     this.ctx = new AC();
+    document.addEventListener('visibilitychange',()=>{
+      const ctx=this.ctx;
+      if(!ctx || ctx.state==='closed') return;
+      if(document.hidden) this.resumeOnShow=ctx.state==='running';
+      if(this.resumeOnShow) (document.hidden?ctx.suspend():ctx.resume())
+        .catch(err=>console.warn('[audio] visibility',err));
+    });
     // 压缩器：多人交火时同时有十几路枪声/爆炸，不加限幅会直接削波失真
     this.comp = this.ctx.createDynamicsCompressor();
     this.comp.threshold.value = -14;
@@ -40,8 +47,10 @@ export class Sfx {
   }
 
   setVolume(v) {
+    if(!Number.isFinite(v)) return;
+    v=Math.max(0,Math.min(1,v));
     this.volume = v;
-    if (this.master) this.master.gain.value = v;
+    if (this.master) this.master.gain.setTargetAtTime(v,this.ctx.currentTime,.018);
   }
 
   resume() {

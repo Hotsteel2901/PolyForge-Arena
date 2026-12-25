@@ -452,3 +452,36 @@ body {
 .touch-ui,.touch-controls,[id^="touch-"]{opacity:var(--btn-opacity,0.9)}
 body.touch-lefthand .touch-joy,body.touch-lefthand #touch-joy{left:auto !important;right:16px !important}
 body.touch-lefthand .touch-btns,body.touch-lefthand #touch-btns{right:auto !important;left:16px !important}
+
+/* REFORGED — match setup and combat typography */
+#menu {
+  background: #0c121b url("../cover.webp") center / cover;
+  isolation: isolate;
+  padding: max(16px, env(safe-area-inset-top)) 12px max(18px, env(safe-area-inset-bottom));
+}
+#menu::before {content:"";position:fixed;inset:0;background:#08111ac9;z-index:-1}
+#menu .menu-inner {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 18px;
+  width:680px; padding:24px; background:#111e29; border:1px solid #334354;
+  border-top:4px solid #f1a84a; box-shadow:none;backdrop-filter:none;
+}
+.menu-inner > :not(.menu-row):not(.btn), #connect-btn {grid-column:1/-1}
+#menu .logo {font-size:clamp(22px,5vw,36px);font-weight:950;letter-spacing:.04em;color:white;background:none;text-align:left;line-height:1}
+#menu .logo span {-webkit-text-fill-color:#97a8bd;font-weight:400}
+#menu .tagline {color:#ffc06c;letter-spacing:.23em;text-align:left;margin:0;font-weight:700;font-size:11px}
+#auth-row {justify-content:flex-start;margin:0}
+.menu-row label,#auth-status {color:#a9bed1}
+.menu-row input,.menu-row select,.btn,.panel,.buy-panel,.buy-card,.mod-chip {border-radius:3px;background:#182835;border-color:#394b58;color:#e1edf7;min-width:0}
+.menu-row input,.menu-row select {width:100%;font-size:14px}
+.menu-row :focus-visible,.btn:focus-visible {outline:2px solid #f1a84a;outline-offset:2px}
+.btn.primary {background:#ffb357;color:#152230;letter-spacing:.16em}
+#menu-mods {justify-content:flex-start;margin:0;border-radius:2px}
+#fps {position:fixed;top:max(54px,env(safe-area-inset-top));left:12px;max-width:48vw;background:#08111ade;color:#d8f7ff;padding:6px;font:11px monospace;white-space:normal;text-align:left}
+#bottom-left,#bottom-right {filter:drop-shadow(0 1px 3px #0c131b)}
+#hint {color:#edf3ff;background:#101923bd;padding:3px 8px;max-width:40vw}
+@media(max-width:590px) {
+  #menu .menu-inner {padding:15px;gap:10px}
+  .menu-row input,.menu-row select {font-size:16px;padding:8px}
+  #menu .menu-row:has(#relay-select),#menu .menu-row:has(#room-input) {grid-column:1/-1}
+  #hint {display:none}
+}

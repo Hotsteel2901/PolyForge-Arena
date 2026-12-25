@@ -1,3 +1,4 @@
+import { facade, fittings } from './architecture.js';
 // 地图构建：由共享地图数据生成 Three.js 场景。
 // 材质/贴图按「地图 id」缓存，切图来回时不重复创建 canvas 与 GPU 纹理。
 
@@ -9,6 +10,7 @@ const matCache = new Map();
 
 function cachedMat(key, factory) {
   if (!matCache.has(key)) matCache.set(key, factory());
+  matCache.get(key).userData.shared=true;
   return matCache.get(key);
 }
 
@@ -53,8 +55,10 @@ function floorTexture(map) {
   ctx.setLineDash([]);
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.repeat.set(map.size.x / 8, map.size.z / 8);
   tex.anisotropy = 4;
+  tex.userData.cached=true;
   texCache.set(key, tex);
   return tex;
 }
@@ -62,26 +66,8 @@ function floorTexture(map) {
 function wallTexture(map) {
   const key = `wall:${map.id}`;
   if (texCache.has(key)) return texCache.get(key);
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 256;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = hex(map.wallColor ?? 0x8d948d);
-  ctx.fillRect(0, 0, 256, 256);
-  ctx.fillStyle = 'rgba(40,46,40,0.45)';
-  for (let x = 0; x < 256; x += 64) {
-    ctx.fillRect(x, 0, 3, 256);
-    ctx.fillRect(0, x, 256, 3);
-  }
-  // 墙脚污渍 + 竖向水渍
-  for (let i = 0; i < 70; i++) {
-    ctx.fillStyle = `rgba(24,28,24,${0.06 + Math.random() * 0.14})`;
-    ctx.fillRect(Math.random() * 256, 180 + Math.random() * 70, 8 + Math.random() * 26, 40);
-  }
-  ctx.fillStyle = 'rgba(18,22,18,0.30)';
-  ctx.fillRect(0, 232, 256, 24);
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  const tex=facade(map);
+  tex.userData.cached=true;
   texCache.set(key, tex);
   return tex;
 }
@@ -125,6 +111,14 @@ export function buildMapMesh(map, mode = "defusal") {
             : c.type === 'beam' ? metalMat
               : wallMat;
       mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
+      if(material===wallMat){
+        const uv=mesh.geometry.attributes.uv;
+        for(let i=0;i<uv.count;i++){
+          const face=Math.floor(i/4);
+          const width=face<2?d:w;
+          uv.setX(i,uv.getX(i)*Math.max(1,Math.round(width/5)));
+        }
+      }
       mesh.position.set(c.min.x + w / 2, c.min.y + h / 2, c.min.z + d / 2);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
@@ -274,5 +268,6 @@ export function buildMapMesh(map, mode = "defusal") {
     }
   }
 
+  fittings(group,map);
   return group;
 }

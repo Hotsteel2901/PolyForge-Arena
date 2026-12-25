@@ -18,8 +18,9 @@ export async function loadClientMods({ net, hud, state, settings = null }) {
     const key = 'client:' + meta.id;
     const enabled = key in userMods ? !!userMods[key] : meta.enabled !== false;
     if (!enabled && !forceAll) continue;
+    const elements=[];
     try {
-      const mod = (await import(`../mods/client/${meta.id}/mod.js?v=${Date.now()}-${meta.id}`)).default;
+      const mod = (await import(`../mods/client/${meta.id}/mod.js`)).default;
       if (!mod || typeof mod.init !== 'function') continue;
       const listeners = new Map();
       const keys = new Map();
@@ -60,6 +61,7 @@ export async function loadClientMods({ net, hud, state, settings = null }) {
         },
         hud: {
           append(el) {
+            elements.push(el);
             hud.appendMod(el);
           },
           setCrosshair(html) {
@@ -76,10 +78,11 @@ export async function loadClientMods({ net, hud, state, settings = null }) {
           },
         },
       };
-      await mod.init(ctx);
+      const cleanup=await mod.init(ctx);
       ctx.state.selfId = state?.selfId;
-      loaded.push({ meta, ctx, listeners, keys });
+      loaded.push({ meta, ctx, listeners, keys, cleanup, elements });
     } catch (err) {
+      for(const el of elements) el.remove();
       console.error(`[client mod ${meta?.id}] load error:`, err);
     }
   }
@@ -95,5 +98,16 @@ export function dispatchMods(mods, type, data) {
         console.error(`[client mod ${m.meta.id}] handler error:`, err);
       }
     }
+  }
+}
+
+
+export function unloadMods(mods){
+  for(const m of mods){
+    try { if(typeof m.cleanup==='function') m.cleanup(); }
+    catch(error){console.error('Mod cleanup failed',m.meta.id,error)}
+    m.keys.clear();
+    m.listeners.clear();
+    for(const el of m.elements) el.remove();
   }
 }

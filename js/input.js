@@ -38,6 +38,7 @@ export class Input {
     this.mvMag = 0;          // 触控摇杆推程（0..1），用于自动疾跑
     this.sprintTouch = false; // 触控端疾跑（摇杆推满朝前触发）
     this.bound = {
+      blur:()=>this.reset(),
       keydown: (e) => this.keydown(e),
       keyup: (e) => {
         this.keys.delete(e.code);
@@ -51,7 +52,17 @@ export class Input {
     };
   }
 
+  reset(){
+    this.keys.clear();
+    this.clearEdges();
+    this.mvTouch=null;
+    this.fire=this.ads=this.useHeld=this.crouchHeld=this.scoreboard=false;
+    this.sprintToggle=this.sprintTouch=false;
+    this.mvMag=0;
+  }
+
   attach() {
+    window.addEventListener('blur', this.bound.blur);
     window.addEventListener('keydown', this.bound.keydown);
     window.addEventListener('keyup', this.bound.keyup);
     document.addEventListener('mousemove', this.bound.mousemove);
@@ -62,6 +73,7 @@ export class Input {
   }
 
   detach() {
+    window.removeEventListener('blur', this.bound.blur);
     window.removeEventListener('keydown', this.bound.keydown);
     window.removeEventListener('keyup', this.bound.keyup);
     document.removeEventListener('mousemove', this.bound.mousemove);
