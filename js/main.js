@@ -806,7 +806,7 @@ function wireEvents() {
     sfx.roundEnd(!!win);
   });
   net.on('match_end', (msg) => {
-    hud.banner('比赛结束', winnerText(msg));
+    hud.banner('比赛结束', winnerText(msg), null, 5600);
     persistMatch(msg);
   });
   // 军备竞赛：开局阶梯 / 升级 / 夺冠

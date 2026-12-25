@@ -515,3 +515,5 @@ body.touch-lefthand .touch-btns,body.touch-lefthand #touch-btns{right:auto !impo
   #chat-wrap { bottom: 124px; }
   #hud #killfeed { top: 64px; }
 }
+#objective:empty {display: none}
+#banner.show {top: 32%; z-index: 2; background: #101c26ed; padding: 10px 24px; border-left: 3px solid #efaa55}

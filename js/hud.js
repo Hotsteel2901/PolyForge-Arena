@@ -341,8 +341,12 @@ export class Hud {
 
   updateObjective(round) {
     const z = this.r;
+    if (round?.st === 'ended' && round.ph !== 'buy') {
+      z.objective.textContent = '';
+      return;
+    }
     if (this.mode === 'defusal') {
-      if (!round || round.st === 'ended') {
+      if (!round) {
         z.objective.textContent = '';
       } else if (round.ph === 'buy') {
         z.objective.textContent = `购买阶段：按 B 打开购买菜单（剩余 ${round.bu}s）`;
@@ -360,7 +364,7 @@ export class Hud {
         z.objective.textContent = '夺取炸弹并前往安放点（E）';
       }
     } else if (this.mode === 'zombie') {
-      if (!round || round.st === 'ended') {
+      if (!round) {
         z.objective.textContent = '';
       } else if (this.team === 2) {
         z.objective.textContent = '感染所有人类！';
@@ -376,7 +380,7 @@ export class Hud {
     } else if(this.mode==='sniper'){
       z.objective.textContent='低重力   ·   Longshot   ·   先到 '+this.scoreLimit+' 杀';
     } else if (this.mode === 'tdm') {
-      if (!round || round.st === 'ended') {
+      if (!round) {
         z.objective.textContent = '';
       } else {
         const sc = round.sc || {};
@@ -384,7 +388,7 @@ export class Hud {
         z.objective.textContent = `团队死斗：先到 ${limit} 杀 · 当前 CT ${sc.CT || 0} : ${sc.T || 0} T`;
       }
     } else if (this.mode === 'gungame') {
-      if (!round || round.st === 'ended') {
+      if (!round) {
         z.objective.textContent = '';
       } else {
         const total = (this.ladder && this.ladder.length) || 7;
@@ -419,13 +423,13 @@ export class Hud {
     setTimeout(() => div.remove(), 5200);
   }
 
-  banner(title, sub, win = null) {
+  banner(title, sub, win = null, duration = 1600) {
     this.r.bannerTitle.textContent = title;
     this.r.bannerSub.textContent = sub || '';
     this.r.bannerTitle.style.color = win === true ? '#9fe6b6' : win === false ? '#ff9b8a' : '#ffffff';
     this.r.banner.classList.add('show');
     clearTimeout(this.bannerTimer);
-    this.bannerTimer = setTimeout(() => this.r.banner.classList.remove('show'), 1600);
+    this.bannerTimer = setTimeout(() => this.r.banner.classList.remove('show'), duration);
   }
 
   // 移动端震动反馈：命中/受击/击杀各给一个不同长度
