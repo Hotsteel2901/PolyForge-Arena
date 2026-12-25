@@ -1,0 +1,1 @@
+{"private":true,"type":"module","scripts":{"test":"node --test tests/*.test.js","sim":"node tests/sim.mjs","models":"node tests/models.mjs","browser":"node tests/browser.mjs"},"devDependencies":{"playwright-core":"^1.56.0","eslint":"^10.0.0","globals":"^17.0.0"}}
