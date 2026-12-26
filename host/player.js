@@ -123,6 +123,8 @@ export function spawnPlayer(room, p, team, spawn, opts = {}) {
   p.edge = {sw:-1,swd:0,j:0,r:0,skill:0};
   p.wasFiring = false;
   p.slowTicks = 0;
+  p.nextStagger = 0;
+  p.defenderSlots = [];
   p.lastUseProgressAt = -1;
   p.shotSound = null;
   p.slam = null;
@@ -187,7 +189,10 @@ export function damagePlayer(room, shooter, victim, amount, info = {}) {
   // 规则表 friendlyFire=true 时（Mod 可开）同队也吃伤害。
   if (shooter && shooter !== victim && shooter.team === victim.team
       && room.modeCfg.teamBased && !room.rules?.friendlyFire) return null;
-  if (victim.isZombie) victim.slowTicks = Math.max(victim.slowTicks||0,PHYS.ZOMBIE_SLOW_TICKS);
+  if (victim.isZombie && room.time >= (victim.nextStagger ?? 0)) {
+    victim.slowTicks = shooter?.isBot && !victim.isBot ? 5 : PHYS.ZOMBIE_SLOW_TICKS;
+    victim.nextStagger = room.time + (shooter?.isBot && !victim.isBot ? .85 : .55);
+  }
   if(victim.slam && info.headshot) {
     victim.slam=null;
     room.broadcast({type:'slam_break'});

@@ -5,13 +5,23 @@ import { distance, angLerp } from '../shared/math.js';
 import { traceWorld } from './hitscan.js';
 
 // 难度标定：0=休闲 1=普通 2=高手
-// 只调「瞄准误差」与「转向收敛」这两个直接影响命中率的量，
-// 不改移动速度/血量，避免难度变成"跑得更快的人"。
+// Times in seconds. Cadence includes a recovery window between automatic bursts.
 const SKILL = [
-  { err: 1.45, converge: 0.78, cadence: 1.25 }, // 休闲：误差更大、转得更慢、点射更慢
-  { err: 1.0, converge: 1.0, cadence: 1.0 },
-  { err: 0.68, converge: 1.22, cadence: 0.9 },  // 高手：误差更小、转向更快
+  { err: 1.65, converge: .58, cadence: 1.55, reaction: .5, burst: 3, recovery: .57 },
+  { err: 1.19, converge: .82, cadence: 1.22, reaction: .34, burst: 5, recovery: .36 },
+  { err: .81, converge: 1.04, cadence: 1.04, reaction: .21, burst: 7, recovery: .22 },
 ];
+
+// Reserve short firing windows per zombie. Other defenders can still reposition,
+// and nobody has to ignore the last visible enemy for the entire encounter.
+function reserveBurst(room, target) {
+  const slots = target.defenderSlots ??= [];
+  const limit = target.isBot ? 3 : [2, 2, 3][room.botSkill];
+  const free = slots.findIndex(until => until <= room.time);
+  if (free < 0 && slots.length >= limit) return false;
+  slots[free < 0 ? slots.length : free] = room.time + [.7, .65, .55][room.botSkill];
+  return true;
+}
 
 function skillOf(room) {
   return SKILL[room.botSkill ?? 1] || SKILL[1];
@@ -69,6 +79,7 @@ export function createBotBrain() {
     strafeDir: 1,
     strafeAt: 0,
     attackAt: 0,
+    roundsLeft: 0,
     burstUntil: 0,
     lastNodes: [],
     target: null,
@@ -146,7 +157,12 @@ export function tickBot(room, bot) {
   if(now>=b.scanAt){
     b.scanAt = now + [.24,.16,.10][room.botSkill] + Math.random()*.035;
     const contact = findEnemy(room,bot);
-    if(contact && contact!==b.target) b.reactAt=now+[.38,.23,.14][room.botSkill];
+    if (contact && contact !== b.target) {
+      b.reactAt = now + skillOf(room).reaction + Math.random() * .14;
+      if (contact.isZombie && !contact.isBot) b.reactAt += .18 + Math.random() * .24;
+      b.roundsLeft = 0;
+      b.aimRefreshAt = 0;
+    }
     b.target=contact;
     if(contact) b.memory={...contact.pos,until:now+2.8};
   }
@@ -254,7 +270,7 @@ function findEnemy(room, bot) {
     const dot=-(p.pos.x-bot.pos.x)*Math.sin(bot.yaw)-(p.pos.z-bot.pos.z)*Math.cos(bot.yaw);
     if(d>45 || (d>3 && dot<d*(bot.isZombie?-.2:.24)) || !hasLOS(room,bot,p)) continue;
     const count = targetCount.get(p.id) || 0;
-    if (count >= 3) {
+    if (count >= (p.isZombie ? 2 : 3)) {
       // 已被 3 个 bot 瞄准的目标：仅作为兜底（没有空闲目标时才选它）
       if (d < bestOverD) {
         bestOverD = d;
@@ -431,12 +447,10 @@ function engage(room, bot, enemy, distEnemy) {
   const b = bot.botBrain;
   const now = room.time;
   const skill = skillOf(room);
-  const w = bot.weapons.get(bot.activeSlot);
-  const def = w?.def;
 
   if (bot.isZombie) {
     // 丧尸 Bot 追击时使用 F 加速技能（20s 冷却，4~18m 拉近距离用，随机错峰触发）
-    if (distEnemy > 4 && distEnemy < 18 && room.time >= (bot.skillReadyAt || 0) && Math.random() < 0.35) {
+    if (distEnemy > 4 && distEnemy < 18 && room.time >= (bot.skillReadyAt || 0) && Math.random() < [.006,.014,.032][room.botSkill]) {
       bot.edge.skill = 1;
     }
     // 面向敌人追击，但带与人类 Bot 一致的瞄准误差：
@@ -456,7 +470,7 @@ function engage(room, bot, enemy, distEnemy) {
     if (distEnemy < 2.4) {
       // 挥爪有节奏：不再持续按住，给人类反击与拉开距离的窗口
       bot.input.fire = now >= (b.attackAt || 0) ? 1 : 0;
-      if(bot.input.fire) b.attackAt = now + (0.26 + Math.random() * 0.24) * skill.cadence;
+      if(bot.input.fire) b.attackAt = now + (1.05 + Math.random() * .24) * skill.cadence;
       bot.input.mv = [1, 0, 0, 0];
     } else {
       moveToward(room, bot, enemy.pos);
@@ -480,21 +494,20 @@ function engage(room, bot, enemy, distEnemy) {
   if (wantSlot !== bot.activeSlot) bot.edge.sw = wantSlot;
 
   // 瞄准：带缓慢刷新的持续误差（远距离误差更大），并平滑转向 → 准但不锁头。
-  // 生化模式 Bot 准度大幅调低（避免玩家被感染后瞬间被 Bot 击穿），拆弹模式保持精准。
+  // 对玩家感染者留出脱离火线的窗口。纯 Bot 交火单独标定，防止感染过快滚雪球。
   const zombieMode = room.mode === 'zombie';
   if (now >= b.aimRefreshAt) {
     b.aimRefreshAt = now + 0.2 + Math.random() * 0.25;
     // 误差为 [-errScale/2, errScale/2] 均匀分布，实际平均偏量约 errScale/4。
-    // 生化最不准；拆弹也明显降低，避免玩家被瞬间秒杀。
     const base = zombieMode
       ? Math.min(0.4, 0.13 + distEnemy * 0.007)
       : Math.min(0.34, 0.10 + distEnemy * 0.0055);
-    const errScale = base * skill.err;
+    const errScale = base * skill.err * (zombieMode && enemy.isBot ? .44 : 1);
     b.aimErrX = (Math.random() - 0.5) * errScale;
     b.aimErrY = (Math.random() - 0.5) * errScale;
   }
   const dx = enemy.pos.x - bot.pos.x;
-  const dy = enemy.pos.y + 1.3 - (bot.pos.y + 1.55);
+  const dy = enemy.pos.y + (enemy.crouch ? .72 : 1.04) - (bot.pos.y + 1.62);
   const dz = enemy.pos.z - bot.pos.z;
   const converge = Math.max(0.14, Math.min(0.86, (zombieMode ? 0.42 : 0.5) * skill.converge));
   bot.yaw = angLerp(bot.yaw, Math.atan2(-dx, -dz) + b.aimErrX, converge);
@@ -511,14 +524,23 @@ function engage(room, bot, enemy, distEnemy) {
     b.attackAt = now + 0.35;
   }
 
-  // 开火：全自动按住连发（canFire 限速），半自动按射速点射（边沿触发）
-  if (now >= b.attackAt && aw && aw.canFire(now)) {
-    if (adef?.auto || adef?.melee) {
+  if (now >= b.attackAt && aw && aw.canFire(now) && !bot.input.r && wantSlot === bot.activeSlot) {
+    const defend = zombieMode && enemy.isZombie && !adef.melee;
+    const pressured = defend && !enemy.isBot;
+    if (!b.roundsLeft || now >= b.burstUntil) {
+      if (defend && !reserveBurst(room, enemy)) {
+        b.attackAt = now + .09 + Math.random() * .13;
+      } else {
+        b.roundsLeft = adef.auto ? (pressured ? [3, 3, 4][room.botSkill] : defend ? 7 : skill.burst) : 1;
+        b.burstUntil = now + .58;
+      }
+    }
+    if (now >= b.attackAt) {
       bot.input.fire = 1;
-      b.attackAt = now + 0.06 * skill.cadence;
-    } else {
-      bot.input.fire = 1;
-      b.attackAt = now + Math.max(0.24, (60 / Math.max(1, adef.fireRate)) * 1.4 + 0.08) * skill.cadence;
+      b.roundsLeft--;
+      if (adef.melee) b.attackAt = now + .06;
+      else if (!adef.auto) b.attackAt = now + Math.max(.24, 84 / adef.fireRate + .08) * skill.cadence;
+      else if (!b.roundsLeft) b.attackAt = now + skill.recovery + Math.random() * .14 + (pressured ? .24 : defend ? -.15 : 0);
     }
   }
 
