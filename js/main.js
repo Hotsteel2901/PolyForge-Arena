@@ -23,7 +23,7 @@ import { MODE_LABEL, PHYS, ZOMBIE_BOOST_SPEED } from '../shared/constants.js';
 import { modeCfg } from '../shared/modes.js';
 import { BUILTIN_WEAPONS, shouldFire } from '../shared/weapons.js';
 import { movePlayer } from '../shared/physics.js';
-import { rayAABB, directionFromAngles, distance, angLerp, lerp, clamp } from '../shared/math.js';
+import { directionFromAngles, distance, angLerp, lerp, clamp } from '../shared/math.js';
 import { registerModWeapons, weaponDef, weaponName } from './weapon-registry.js';
 
 const $ = (id) => document.getElementById(id);
@@ -747,9 +747,24 @@ function wireEvents() {
     if (msg.headshot) sfx.ding();
     hud.damageNumber(msg.dmg, msg.headshot);
   });
-  // 他人开火：曳光弹 + 枪口焰 + 空间化枪声 + 近失弹呼啸
+  // 本地与远端共享房主射线，枪口动画只影响视觉起点。
   net.on('shot_fx', (msg) => {
-    if (msg.id === state.selfId || !state.map) return;
+    if (!state.map) return;
+    const rays = Array.isArray(msg.rays) ? msg.rays.filter(ray =>
+      Array.isArray(ray) && ray.length === 4 && ray.every(Number.isFinite)) : [];
+    if (msg.id === state.selfId) {
+      const anchor = state.viewmodel?.visible && msg.w === state.selfWeaponId && state.viewmodel.userData.muzzle;
+      for (const [x, y, z, kind] of rays) {
+        const to = { x, y, z };
+        if (anchor) effects.localTracer(anchor, to);
+        if (kind === 1) {
+          const dir = new THREE.Vector3(x - msg.o[0], y - msg.o[1], z - msg.o[2]).normalize();
+          effects.decal(to, dir);
+          if (Math.random() < .5) effects.impact(to, 'dust');
+        }
+      }
+      return;
+    }
     const now = performance.now();
     const last = state.remoteShots.get(msg.id) || 0;
     if (now - last < 45) return; // 连发武器每帧都画会糊成一片
@@ -762,22 +777,8 @@ function wireEvents() {
     effects.muzzleAt(muzzle, dir, msg.ads ? 0.16 : 0.24);
     const sp = sfx.space(o);
     if (sp.dist < 90) {
-      const pellets = Math.min(4, msg.n || 1);
-      for (let i = 0; i < pellets; i++) {
-        const spread = pellets > 1 ? 0.055 : 0.012;
-        const d2 = {
-          x: dir.x + (Math.random() - 0.5) * spread,
-          y: dir.y + (Math.random() - 0.5) * spread,
-          z: dir.z + (Math.random() - 0.5) * spread,
-        };
-        const len = Math.hypot(d2.x, d2.y, d2.z) || 1;
-        d2.x /= len; d2.y /= len; d2.z /= len;
-        let maxT = 90;
-        for (const box of state.map.colliders) {
-          const t = rayAABB(o, d2, box.min, box.max);
-          if (t < maxT) maxT = t;
-        }
-        const to = { x: o.x + d2.x * maxT, y: o.y + d2.y * maxT, z: o.z + d2.z * maxT };
+      for (const [x, y, z] of rays.slice(0, 4)) {
+        const to = { x, y, z };
         if (msg.w === 'railgun' || msg.w === 'energy_rifle') effects.beam(muzzle, to, 0x7fe0ff, 0.03);
         else effects.tracer(muzzle, to, msg.w === 'longshot' ? 0xffd9a0 : 0xa8d8ff);
         // 近失弹：弹道离相机 2.2m 以内 → 呼啸声
@@ -1608,9 +1609,11 @@ function updateViewmodelAnim(s, vm, dt, adsT, active, scoped, frame) {
   }
   const ph = state.bobPhase || 0;
   const amp = movingNow ? Math.min(1, speed / 5.5) * (1 - adsT * 0.72) : 0;
-  const bobX = Math.sin(ph) * 0.011 * amp;
+  // Keep the barrel laterally steady through the entire flash, even on a short tap.
+  const firing = !isMelee && !def.projectile && (frame.fire || performance.now() - state.lastShotAt < 120);
+  const bobX = firing ? 0 : Math.sin(ph) * 0.011 * amp;
   const bobY = -Math.abs(Math.cos(ph)) * 0.013 * amp;
-  const bobRoll = Math.sin(ph) * 0.028 * amp;
+  const bobRoll = firing ? 0 : Math.sin(ph) * 0.028 * amp;
 
   // ---- 近战挥砍：以 0..1 的挥砍进度驱动多段曲线 ----
   // 前 30% 抬手蓄力，随后快速下劈，尾部回位。匕首与尸爪节奏不同。
@@ -1674,10 +1677,10 @@ function updateViewmodelAnim(s, vm, dt, adsT, active, scoped, frame) {
 
   cycleAction(vm, rl ? rl.t / rl.dur : 0, state.vmKick, rl?.empty);
   // ---- 合成位姿：基础 + 开镜插值 ----
-  const baseX = 0.24 + Math.sin(ph * 0.5) * 0.006;
+  const baseX = 0.24;
   const baseY = -0.205 + Math.sin(performance.now()*.0025)*.002;
   const baseZ = state.vmBaseZ ?? -0.5;
-  let nX = baseX + bobX + state.vmKick * 0.006;
+  let nX = baseX + bobX;
   let nY = baseY + bobY - state.vmKick * 0.04;
   let nZ = baseZ + state.vmKick * 0.12;
   let rotX = state.vmKick * 0.1;
@@ -1686,10 +1689,10 @@ function updateViewmodelAnim(s, vm, dt, adsT, active, scoped, frame) {
   const turn = s.yaw - (state.previousYaw ?? s.yaw);
   state.previousYaw = s.yaw;
   state.sway = THREE.MathUtils.damp(state.sway || 0, clamp(Math.sin(turn)/Math.max(dt,.001),-4,4),12,dt);
-  rotY += state.sway * .018;
+  if (!firing) rotY += state.sway * .018;
   const run = frame.s && movingNow && !frame.fire && !rl ? 1 : 0;
   state.runPose = THREE.MathUtils.damp(state.runPose || 0,run,9,dt);
-  rotZ -= .22 * state.runPose;
+  if (!firing) rotZ -= .22 * state.runPose;
   nY -= .04 * state.runPose;
   const raise = 1-THREE.MathUtils.smoothstep(performance.now()-state.drawAt,0,def.id==='bruiser'?340:210);
   nY -= .18 * raise;
@@ -1868,16 +1871,9 @@ function updateCrosshair(dt, frame) {
   const adsT = state.adsAmount;
   if (ap && !def.melee && !def.projectile && !s.isZombie) spread = lerp(10, 3, adsT);
   if (frame.fire) spread += def.recoil ? def.recoil * 900 : 8;
-  if (moving() && s.grounded) spread += 6 * (1 - adsT);
   if (!s.grounded) spread += 8 * (1 - adsT);
-  const gap = Math.round(spread);
-  const lines = el.querySelectorAll('.ch-line');
-  if (lines.length === 4) {
-    lines[0].style.height = `${12 + gap}px`;
-    lines[1].style.height = `${12 + gap}px`;
-    lines[2].style.width = `${12 + gap}px`;
-    lines[3].style.width = `${12 + gap}px`;
-  }
+  const gap = Math.round(clamp(spread, 3, 24));
+  el.style.setProperty('--gap', gap + 'px');
   // 弹匣见底：准星转为琥珀色提示，比等打空了才听到空仓声更早
   const magSize = def.magSize || 0;
   const low = !def.melee && !s.isZombie && magSize > 1 && (state.self.ammo ?? 0) <= Math.ceil(magSize * 0.25);
@@ -1954,26 +1950,8 @@ function fireVisuals(frame) {
   if (state.viewmodel?.userData.muzzle && !scoped) {
     effects.muzzle(state.viewmodel.userData.muzzle);
   }
-  // 弹道（客户端视觉）：开镜用 adsSpread，与服务器命中分布一致 → 瞄哪打哪
+  // Only the flash, shell and sound are predicted. Impacts arrive with shot_fx.
   const dir = directionFromAngles(state.self.yaw, state.self.pitch);
-  const from = { x: state.self.pos.x, y: state.self.pos.y + 1.62, z: state.self.pos.z };
-  const spread = frame.ads ? (def.adsSpread ?? def.spread ?? 0.01) : (def.spread ?? 0.02);
-  const dir2 = directionFromAngles(
-    state.self.yaw + (Math.random() - 0.5) * spread * 2,
-    state.self.pitch + (Math.random() - 0.5) * spread * 2
-  );
-  let maxT = 120;
-  for (const box of state.map.colliders) {
-    const t = rayAABB(from, dir2, box.min, box.max);
-    if (t < maxT) maxT = t;
-  }
-  const to = { x: from.x + dir2.x * maxT, y: from.y + dir2.y * maxT, z: from.z + dir2.z * maxT };
-  effects.tracer(from, to);
-  // 打到实体（不是打到天空）：留弹孔 + 一小片灰尘，让"打在墙上"有落点反馈
-  if (maxT < 118) {
-    effects.decal(to, dir2);
-    if (Math.random() < 0.5) effects.impact(to, 'dust');
-  }
   if (state.viewmodel?.userData.muzzle && !scoped) {
     const muzzleWorld = state.viewmodel.userData.muzzle.getWorldPosition(new THREE.Vector3());
     effects.shell({ x: muzzleWorld.x, y: muzzleWorld.y - 0.05, z: muzzleWorld.z }, { x: -dir.x, y: 0.5, z: -dir.z });
@@ -2016,8 +1994,8 @@ function loop(now) {
     state.lastPingAt = now;
     net.ping();
   }
-  fireVisuals(frame);
   updateCamera(dt, frame);
+  fireVisuals(frame);
   // 听者跟随相机：空间化音效靠它算距离与左右声像
   sfx.updateListener(renderer.camera);
   updateCrosshair(dt, frame);

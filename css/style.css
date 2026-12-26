@@ -12,10 +12,10 @@ body { font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif; col
 /* 弹匣见底：准星变琥珀色（比空仓声更早的提示） */
 #crosshair.low-ammo .ch-line { background: #ffb347; box-shadow: 0 0 6px rgba(255,140,40,.7); }
 #crosshair.low-ammo .ch-dot { background: #ffb347; }
-.ch-t { left: 21px; top: 0; width: 2px; height: 12px; }
-.ch-b { left: 21px; bottom: 0; width: 2px; height: 12px; }
-.ch-l { top: 21px; left: 0; width: 12px; height: 2px; }
-.ch-r { top: 21px; right: 0; width: 12px; height: 2px; }
+.ch-t { left: 21px; bottom: calc(50% + var(--gap,10px)); width: 2px; height: 12px; }
+.ch-b { left: 21px; top: calc(50% + var(--gap,10px)); width: 2px; height: 12px; }
+.ch-l { top: 21px; right: calc(50% + var(--gap,10px)); width: 12px; height: 2px; }
+.ch-r { top: 21px; left: calc(50% + var(--gap,10px)); width: 12px; height: 2px; }
 .ch-dot { position: absolute; left: 20px; top: 20px; width: 4px; height: 4px; border-radius: 50%; background: #fff; opacity: .85; }
 #hitmarker { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 34px; height: 34px; }
 .hm { position: absolute; width: 11px; height: 2px; background: #fff; box-shadow: 0 0 4px #f33; }

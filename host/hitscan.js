@@ -94,15 +94,27 @@ export function performShot(room, shooter, def, opts = {}) {
   const pellets = def.pellets ?? 1;
   const origin = { x: shooter.pos.x, y: eyeHeight(shooter), z: shooter.pos.z };
   const sustained = shooter.weapons.get(shooter.activeSlot)?.sustainedShots || 1;
-  const movement = Math.min(1,Math.hypot(shooter.vel.x,shooter.vel.z)/PHYS.SPEED);
+  const base = directionFromAngles(shooter.yaw, shooter.pitch);
   const bloom = def.auto && def.id!=='bruiser' ? Math.min(.55,(sustained-1)*.055) : 0;
-  const penalty = movement*(def.id==='vx9'?.15:.45) + (shooter.grounded || room.mode==='sniper'?0:.55);
+  // Grounded aimed first shots follow the reticle, including while strafing.
+  const aimed = !!shooter.input?.ads;
+  const airborne = !shooter.grounded && room.mode !== 'sniper';
+  const precise = aimed && !airborne && sustained === 1 && pellets === 1;
   for (let i = 0; i < pellets; i++) {
-    const base = directionFromAngles(shooter.yaw, shooter.pitch);
-    const angle = applySpread(def, !!shooter.input?.ads, Math.random, sustained)*(1+bloom+penalty);
+    const angle = precise ? 0 : applySpread(def, aimed, Math.random, sustained) * (1 + bloom + (airborne ? .55 : 0));
     const dir = angle > 0 ? randomInCone(base, angle, Math.random) : base;
     const tWorld = traceWorld(room.map, origin, dir);
     const hit = raycastPlayers(room, shooter, origin, dir, tWorld, rewound);
+    // Encode the same endpoint used for damage. 0 sky, 1 solid, 2 player.
+    if (opts.rays) {
+      const d = hit?.t ?? tWorld;
+      opts.rays.push([
+        +(origin.x + dir.x * d).toFixed(4),
+        +(origin.y + dir.y * d).toFixed(4),
+        +(origin.z + dir.z * d).toFixed(4),
+        hit ? 2 : tWorld < 300 ? 1 : 0,
+      ]);
+    }
     if (!hit) continue;
     const dist = hit.t;
     const dmg = computeShotDamage(def, { headshot: hit.headshot, dist });

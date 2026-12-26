@@ -270,3 +270,70 @@ test('menu release clears held and queued inputs even inside the input throttle'
   host.handleInput({ seq: 11, fire: 1 }, 'client');
   assert(!a.input.fire);
 });
+
+import { directionFromAngles, randomInCone } from '../shared/math.js';
+
+test('spread is circular and normalized for every heading', () => {
+  for (const yaw of [0, Math.PI / 2, -1.25, 3.1]) {
+    const axis = directionFromAngles(yaw, 0.43);
+    for (const phase of [0, 0.25, 0.5, 0.75]) {
+      const samples = [phase, 1];
+      const d = randomInCone(axis, 0.09, () => samples.shift());
+      assert(Math.abs(Math.hypot(d.x, d.y, d.z) - 1) < 1e-10);
+      const dot = axis.x * d.x + axis.y * d.y + axis.z * d.z;
+      assert(Math.abs(dot - 1 / Math.hypot(1, 0.09)) < 1e-10);
+    }
+  }
+});
+
+test('strafe, crouch and ADS share one ray between damage and the network effect', () => {
+  for (const vx of [-5, 0, 5])
+    for (const crouch of [false, true]) {
+      const { r, a, b } = room();
+      const packets = [];
+      r.connections.set(a.id, (json) => packets.push(JSON.parse(json)));
+      a.pos = { x: 2, y: 0, z: 0 };
+      a.vel.x = vx;
+      a.yaw = a.pitch = 0;
+      a.grounded = true;
+      a.crouch = crouch;
+      a.input.ads = a.input.fire = 1;
+      b.pos = { x: 2, y: 0, z: -8 };
+      b.crouch = crouch;
+      const wall = { min: { x: -20, y: -1, z: -12 }, max: { x: 20, y: 5, z: -11 } };
+      r.map = { colliders: [wall] };
+      r.time = 1;
+      r.processWeapons(a);
+      const fx = packets.find((m) => m.type === 'shot_fx');
+      const eye = crouch ? 1.05 : 1.62;
+      assert.deepEqual(fx.o, [2, eye, 0]);
+      const [x, y, z, kind] = fx.rays[0];
+      assert.equal(kind, 2);
+      assert.equal(x, 2);
+      assert.equal(y, eye);
+      assert(z > -8 && z < -7 && b.hp < 100);
+      b.pos.x = 12;
+      const rays = [];
+      performShot(r, a, BUILTIN_WEAPONS.arc17, { rays });
+      assert.deepEqual(rays, [[2, eye, -11, 1]]);
+      const pellets = [];
+      performShot(r, a, BUILTIN_WEAPONS.warden, { rays: pellets });
+      assert.equal(pellets.length, BUILTIN_WEAPONS.warden.pellets);
+      assert(pellets.some(([x]) => x !== 2));
+    }
+});
+
+test('bot hits do not repeatedly pin a player zombie', () => {
+  const { r } = room('zombie');
+  const [z, h] = [...r.players.values()].sort((a, b) => b.isZombie - a.isZombie);
+  h.isBot = true;
+  damagePlayer(r, h, z, 10);
+  assert.equal(z.slowTicks, 5);
+  z.slowTicks = 0;
+  r.time += 0.3;
+  damagePlayer(r, h, z, 10);
+  assert.equal(z.slowTicks, 0);
+  r.time += 0.6;
+  damagePlayer(r, h, z, 10);
+  assert.equal(z.slowTicks, 5);
+});

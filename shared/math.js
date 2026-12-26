@@ -189,12 +189,14 @@ export function randomInCone(dir, angle, rng = Math.random) {
   let bz = n.x * ty - n.y * tx;
   const bl = Math.hypot(bx, by, bz) || 1;
   bx /= bl; by /= bl; bz /= bl;
-  const cx = ty * bz - tz * by;
-  const cy = tz * bx - tx * bz;
-  const cz = tx * by - ty * bx;
+  // The second tangent must be orthogonal to the shot, not the helper axis.
+  const cx = n.y * bz - n.z * by;
+  const cy = n.z * bx - n.x * bz;
+  const cz = n.x * by - n.y * bx;
+  const scale = 1 / Math.hypot(1, ox, oy);
   return {
-    x: n.x + bx * ox + cx * oy,
-    y: n.y + by * ox + cy * oy,
-    z: n.z + bz * ox + cz * oy,
+    x: (n.x + bx * ox + cx * oy) * scale,
+    y: (n.y + by * ox + cy * oy) * scale,
+    z: (n.z + bz * ox + cz * oy) * scale,
   };
 }
