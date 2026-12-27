@@ -126,6 +126,7 @@ export function spawnPlayer(room, p, team, spawn, opts = {}) {
   p.nextStagger = 0;
   p.defenderSlots = [];
   p.lastUseProgressAt = -1;
+  p.useLocked = false;
   p.shotSound = null;
   p.slam = null;
   p.nextSlam = 0;
@@ -227,6 +228,7 @@ export function damagePlayer(room, shooter, victim, amount, info = {}) {
 
 export function killPlayer(room, killer, victim, info = {}) {
   if (!victim.alive) return;
+  room.stopUse(victim);
   victim.alive = false;
   if(victim.slam){victim.slam=null;room.broadcast({type:'slam_break'})}
   victim.deaths += 1;

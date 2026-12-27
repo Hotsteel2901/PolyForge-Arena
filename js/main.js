@@ -395,6 +395,8 @@ function enterGame(welcome) {
   state.connected = true;
   net.connected = true;
   state.selfId = welcome.id;
+  state.lastUseSeq = -1;
+  state.useSince = null;
   state.selfName = $('name-input').value.trim() || '战士';
   hud.selfId = welcome.id;
   state.mode = welcome.mode;
@@ -524,6 +526,8 @@ function leaveRoom() {
 
 // 统一暂停状态：HUD + 触控 UI（暂停时禁用触控层，避免挡到暂停面板/退出按钮）
 function releaseControls() {
+  state.useSince = null;
+  hud.hideUseProgress();
   if (state.touchUI) state.touchUI.reset();
   else input.reset();
   state.pendingSlot = null;
@@ -715,6 +719,7 @@ function wireEvents() {
     }
     if (msg.victim === state.selfId) {
       hud.damageFlash();
+      hud.hideUseProgress();
       hud.setDeathInfo(msg.killerName, msg.weapon, msg.headshot);
     }
     if (msg.victim === state.selfId && !msg.zombie) {
@@ -949,12 +954,19 @@ function wireEvents() {
   });
   net.on('reloaded', () => { state.self.reloadAnim = null; });
   net.on('use_progress', (msg) => {
-    hud.showUseProgress(msg.action, msg.progress);
-    const step = Math.floor(msg.progress * 10);
-    if (step !== state.lastUseStep) {
-      state.lastUseStep = step;
-      sfx.tick();
+    if (!state.inGame || state.paused) return;
+    if (Number.isSafeInteger(msg.seq)) {
+      if (msg.seq <= state.lastUseSeq) return;
+      state.lastUseSeq = msg.seq;
     }
+    if (state.useSince === null || msg.inputSeq < state.useSince) return;
+    const duration = msg.action === 'plant' ? 3 : msg.action === 'defuse' ? 5 : 0;
+    if (!duration || !state.self.alive || !Number.isFinite(msg.progress) ||
+        msg.progress <= 0 || msg.progress >= 1) return hud.hideUseProgress();
+    const step = Math.floor(msg.progress * 10);
+    if (hud.use?.action !== msg.action || step !== Math.floor(hud.use.pct * 10)) sfx.tick();
+    const seconds = Number.isFinite(msg.duration) && msg.duration > 0 ? msg.duration : duration;
+    hud.showUseProgress(msg.action, msg.progress, seconds);
   });
   net.on('buy_ok', () => {
     hud.toast('购买成功');
@@ -1205,7 +1217,10 @@ function handleState(msg) {
 
 function applySelfState(e) {
   const s = state.self;
-  if(!e.al) s.reloadAnim=null;
+  if (!e.al) {
+    s.reloadAnim = null;
+    if (hud.use) hud.hideUseProgress();
+  }
   const spawning = !s.alive && !!e.al;
   s.alive = !!e.al;
   s.isZombie = !!e.zb;
@@ -1389,6 +1404,12 @@ function applyLocalSwitch(slot) {
 function updateSelf(dt, now) {
   const s = state.self;
   const frame = input.consume();
+  if (!frame.u || !s.alive) {
+    state.useSince = null;
+    if (hud.use) hud.hideUseProgress();
+  } else {
+    hud.updateUseProgress(now);
+  }
   if (frame.sw >= 0) {
     state.pendingSlot = null; // 显式切枪优先于未发送的滚轮目标
     applyLocalSwitch(frame.sw);
@@ -1428,6 +1449,11 @@ function updateSelf(dt, now) {
     if (state.pendingSlot !== null) {
       sendFrame.sw = state.pendingSlot;
       state.pendingSlot = null;
+    }
+    if (frame.u && s.alive) {
+      // Repeat the press ID so a dropped release cannot join two short holds.
+      if (input.useQueued || state.useSince === null) state.useSince = sendFrame.seq;
+      sendFrame.useId = state.useSince;
     }
     net.sendInput(sendFrame);
     input.clearEdges();

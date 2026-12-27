@@ -52,6 +52,7 @@ export class DefusalRound {
 
   defuseBomb() {
     if (this.state !== 'live' || !this.bombPlanted) return false;
+    this.onEvent({ type: 'bomb_defused' });
     this.end('CT', 'defused');
     return true;
   }

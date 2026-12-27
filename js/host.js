@@ -203,6 +203,8 @@ export class Host {
     if (msg.release === true) {
       p.lastInputSeq = msg.seq;
       p.input = { mv: [0, 0, 0, 0], yaw: p.yaw, pitch: p.pitch, fire: 0, sw: -1, seq: msg.seq };
+      this.room.stopUse(p);
+      p.useLocked = false;
       p.edge = { sw: -1, swd: 0 };
       return;
     }
@@ -219,8 +221,15 @@ export class Host {
     if (msg.r) p.edge.r = 1;
     if (msg.j) p.edge.j = 1;
     if (msg.skill) p.edge.skill = 1;
+    const useId = msg.u && Number.isSafeInteger(msg.useId) && msg.useId >= 0 && msg.useId <= msg.seq
+      ? msg.useId : undefined;
+    if (!msg.u || (useId !== undefined && useId !== p.input.useId)) {
+      room.stopUse(p);
+      p.useLocked = false;
+    }
     p.input = {
       mv,
+      useId,
       j: msg.j ? 1 : 0,
       s: msg.s ? 1 : 0,
       c: msg.c ? 1 : 0,
