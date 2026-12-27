@@ -346,10 +346,12 @@ export function setupTouch(input, onLook, opts = {}) {
     'fire',
     true
   );
+  useBtn.addEventListener('touchcancel', () => { input.useQueued = false; });
   hold(
     useBtn,
     () => {
       input.useHeld = true;
+      input.useQueued = true;
     },
     () => {
       input.useHeld = false;

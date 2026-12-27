@@ -110,7 +110,7 @@ export class Input {
     if (!this.active) return;  // 不在局内：把键盘交还给浏览器/页面控件
     if (e.code === 'KeyR') this.reloadQueued = true;
     if (e.code === 'KeyF') this.skillQueued = true; // 丧尸加速技能
-    if (e.code === 'KeyE') this.useQueued = true;
+    if (e.code === 'KeyE' && !e.repeat) this.useQueued = true;
     // Q：快速切回上一把武器
     if (e.code === 'KeyQ' && !e.repeat) {
       if (this.onQuickSwap) this.onQuickSwap();

@@ -158,5 +158,5 @@
   .touch-playing #joy-zone { height: 43%; }
   .touch-playing #mods-hud { top: auto; bottom: calc(var(--bottom) + min(56vw,258px) + 82px); }
   .touch-playing #objective { font-size: 11px; }
-  .touch-playing #use-progress { width: 60vw; bottom: 39%; }
+  .touch-playing #use-progress { width: 48vw; bottom: max(41%, calc(var(--bottom) + min(56vw,258px) + 80px)); }
 }

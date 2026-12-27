@@ -189,7 +189,7 @@ body {
 #use-progress { position: absolute; left: 50%; bottom: 30%; transform: translateX(-50%); width: 280px; text-align: center; }
 #use-progress-label { font-size: 14px; color: #ffe08a; text-shadow: 0 1px 4px #000; margin-bottom: 6px; }
 #use-progress-bar { height: 10px; background: rgba(0,0,0,.55); border-radius: 5px; overflow: hidden; border: 1px solid rgba(255,255,255,.25); }
-#use-progress-bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg,#ffd35e,#ff9a3c); transition: width .08s; }
+#use-progress-bar i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg,#ffd35e,#ff9a3c); transform-origin: left; transform: scaleX(0); }
 
 /* ---------- 命中反馈 / 受击方向 / 击杀确认 / FPS ---------- */
 #dmg-numbers, #dmg-dirs { position: absolute; inset: 0; pointer-events: none; }

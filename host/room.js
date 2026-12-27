@@ -46,6 +46,7 @@ export class Room {
     this.config = config;
     this.players = new Map();
     this.connections = new Map(); // id -> send fn
+    this.useSeq = 0;
     this.time = 0;
     this.tickAcc = 0;
     this.snapAcc = 0;
@@ -565,6 +566,7 @@ export class Room {
     if (e.type === 'round_start') {
       this.broadcast({ type: 'round_start', mode: this.mode, round: this.roundNum, ...e });
     } else if (e.type === 'round_end') {
+      for (const p of this.players.values()) this.stopUse(p);
       const winner = e.winner;
       const continuous = !this.modeCfg.rounds;
       const score = this.matchScore;
@@ -912,7 +914,6 @@ export class Room {
     if (Number.isInteger(edge.sw) && edge.sw >= 0) {
       if (p.weapons.has(edge.sw)) {
         p.activeSlot = edge.sw;
-        p.useProgress = 0;
       } else {
         // 无效切枪（如无主武器时按 2）：立即回执当前武器，避免客户端乐观切枪后闪回
         const cur = p.weapons.get(p.activeSlot);
@@ -926,7 +927,6 @@ export class Room {
         const idx = slots.indexOf(p.activeSlot);
         const dir = edge.swd > 0 ? 1 : slots.length - 1;
         p.activeSlot = slots[(idx + dir) % slots.length];
-        p.useProgress = 0;
       }
     }
     edge.sw = -1;
@@ -945,6 +945,7 @@ export class Room {
     }
     // 切枪即时事件 + 序号：客户端据此忽略早于切枪的旧快照
     if (slotBefore !== p.activeSlot) {
+      this.stopUse(p);
       p.wasFiring=false;
       const previous = p.weapons.get(slotBefore);
       if(previous?.state==='reloading') previous.state=previous.ammo?'ready':'empty';
@@ -1025,12 +1026,55 @@ export class Room {
     });
   }
 
+  // Only the interacting client receives these updates. Sequence numbers also
+  // order the terminal packet against delayed progress from the same hold.
+  sendUse(p, action, progress, duration) {
+    if (p.isBot) return;
+    this.sendTo(p.id, {
+      type: 'use_progress', seq: ++this.useSeq, inputSeq: p.input.seq,
+      action, progress, duration,
+    });
+  }
+
+  stopUse(p) {
+    if (!p.useTarget) return;
+    p.useTarget = null;
+    p.useProgress = 0;
+    p.useLocked = !p.isBot && !!p.input.u;
+    this.sendUse(p, null, 0);
+  }
+
+  advanceUse(p, target, action, duration, dt) {
+    if (p.useTarget && p.useTarget !== target) {
+      this.stopUse(p);
+      return false;
+    }
+    const starting = !p.useTarget;
+    p.useTarget = target;
+    p.useProgress += dt;
+    // Avoid a 91st or 151st tick from floating point accumulation at 30 Hz.
+    if (p.useProgress + 1e-9 >= duration) {
+      this.stopUse(p);
+      return true;
+    }
+    if (starting || this.time - p.lastUseProgressAt >= .1 - 1e-9) {
+      p.lastUseProgressAt = this.time;
+      this.sendUse(p, action, p.useProgress / duration, duration);
+    }
+    return false;
+  }
+
   processUse(p, dt) {
     if (!p.input.u) {
-      p.useProgress = 0;
-      p.useTarget = null;
+      this.stopUse(p);
+      p.useLocked = false;
       return;
     }
+    if (!p.alive || this.phase !== 'live' || this.core?.state !== 'live') {
+      this.stopUse(p);
+      return;
+    }
+    if (p.useLocked) return;
     if (this.mode === MODE.DEFUSAL) {
       // 1) 拾取：T 方在未携带、未安放且在场的炸弹旁按 E → 成为携带者
       if (p.team === TEAM.T && !p.bombCarrier && this.bomb && !this.bomb.carried && !this.bomb.planted && this.bomb.pos) {
@@ -1042,62 +1086,31 @@ export class Room {
           this.bomb.pos = null;
           this.sendTo(p.id, { type: 'bomb_pickup' });
           this.say(`${p.name} 拾取了炸弹`);
-          p.useProgress = 0;
-          p.useTarget = null;
           return;
         }
       }
-      // 2) 安放：T 携带者在安放点按住 E，3 秒进度 + 滴答音
-      if (p.team === TEAM.T && p.bombCarrier && !this.core?.bombPlanted) {
-        const site = this.map.sites.find((s) => {
-          const d = Math.hypot(p.pos.x - s.pos.x, p.pos.z - s.pos.z);
-          return d < s.radius && Math.abs(p.pos.y-s.pos.y)<.85;
-        });
-        if (site) {
-          p.useTarget = `plant_${site.id}`;
-          p.useProgress += dt;
-          if (p.useProgress >= 3) {
-            this.core.plantBomb({ x: p.pos.x, y: p.pos.y, z: p.pos.z, site: site.id });
-            this.bomb.planted = true;
-            this.bomb.carried = false;
-            this.bomb.carrierId = null;
-            p.bombCarrier = false;
-            p.money = Math.min(MONEY_CAP, p.money + PLANT_REWARD);
-            p.useProgress = 0;
-          }
-        } else {
-          p.useProgress = 0;
-        }
-        // 安放进度反馈（约 10Hz）
-        if (p.useProgress > 0 && this.time - (p.lastUseProgressAt || 0) >= 0.1) {
-          p.lastUseProgressAt = this.time;
-          this.sendTo(p.id, { type: 'use_progress', action: 'plant', progress: Math.min(1, +(p.useProgress / 3).toFixed(2)) });
+      if (p.team === TEAM.T && p.bombCarrier && !this.core.bombPlanted) {
+        const site = this.map.sites.find(s =>
+          Math.hypot(p.pos.x - s.pos.x, p.pos.z - s.pos.z) < s.radius &&
+          Math.abs(p.pos.y - s.pos.y) < .85);
+        if (!site) return this.stopUse(p);
+        if (this.advanceUse(p, 'plant_' + site.id, 'plant', 3, dt) &&
+            this.core.plantBomb({ ...p.pos, site: site.id })) {
+          p.bombCarrier = false;
+          p.money = Math.min(MONEY_CAP, p.money + PLANT_REWARD);
         }
         return;
       }
-      // 3) 拆除：CT 且炸弹已安放
-      if (p.team === TEAM.CT && this.core?.bombPlanted) {
-        const d = Math.hypot(p.pos.x - this.bomb.pos.x, p.pos.z - this.bomb.pos.z);
-        if (d < 2.4 && Math.abs(p.pos.y-this.bomb.pos.y)<1.1) {
-          p.useTarget = 'defuse';
-          p.useProgress += dt;
-          if (p.useProgress >= 5) {
-            this.core.defuseBomb();
-            p.money = Math.min(MONEY_CAP, p.money + DEFUSE_REWARD);
-            p.useProgress = 0;
-          }
-        } else {
-          p.useProgress = 0;
-        }
-        // 拆除进度反馈（约 10Hz）
-        if (p.useProgress > 0 && this.time - (p.lastUseProgressAt || 0) >= 0.1) {
-          p.lastUseProgressAt = this.time;
-          this.sendTo(p.id, { type: 'use_progress', action: 'defuse', progress: Math.min(1, +(p.useProgress / 5).toFixed(2)) });
+      if (p.team === TEAM.CT && this.core.bombPlanted && this.bomb.pos) {
+        const pos = this.bomb.pos;
+        if (Math.hypot(p.pos.x - pos.x, p.pos.z - pos.z) >= 2.4 ||
+            Math.abs(p.pos.y - pos.y) >= 1.1) return this.stopUse(p);
+        if (this.advanceUse(p, 'defuse', 'defuse', 5, dt) && this.core.defuseBomb()) {
+          p.money = Math.min(MONEY_CAP, p.money + DEFUSE_REWARD);
         }
         return;
       }
-      p.useProgress = 0;
-      p.useTarget = null;
+      this.stopUse(p);
     } else if (!p.isZombie) {
       const box = this.ammoBoxes.find((b) => b.available && Math.abs(p.pos.y-b.pos.y)<1 && Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) < 2);
       if (box) {
@@ -1113,11 +1126,10 @@ export class Room {
           box.respawnAt = this.time + box.respawn;
           this.sendTo(p.id, { type: 'ammo_refill' });
           this.broadcast({ type: 'ammo_box', id: p.id, pos: box.pos });
-          p.useProgress = 1;
-          this.sendTo(p.id, { type: 'use_progress', action: 'supply', progress: 1 });
+          p.useLocked = !p.isBot;
         }
       }
-      // 回血箱：人类接近按住 E 回复生命（进度条给一次满格反馈）
+      // 补给瞬间完成，由 refill 事件提供反馈。
       if (canUseHealthBox(this, p)) {
         const hb = this.healthBoxes.find((b) => b.available && Math.abs(p.pos.y-b.pos.y)<1 && Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) < 2);
         if (hb) {
@@ -1128,11 +1140,9 @@ export class Room {
           hb.respawnAt = this.time + hb.respawn;
           this.sendTo(p.id, { type: 'health_refill', hp: Math.ceil(p.hp) });
           this.broadcast({ type: 'health_box', id: p.id, pos: hb.pos, amount: Math.round(p.hp - before) });
-          p.useProgress = 1;
-          this.sendTo(p.id, { type: 'use_progress', action: 'supply', progress: 1 });
+          p.useLocked = !p.isBot;
         }
       }
-      p.useTarget = p.useProgress ? 'supply' : null;
     }
   }
 

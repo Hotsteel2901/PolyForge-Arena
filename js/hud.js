@@ -135,6 +135,7 @@ export class Hud {
 
   // 一局结束/重进时清空临时 UI，避免上一局的击杀播报、伤害数字残留
   reset() {
+    this.hideUseProgress();
     this._lastRespawnHtml = null;
     this.r.killfeed.innerHTML = '';
     this.r.dmgNumbers.innerHTML = '';
@@ -559,15 +560,33 @@ export class Hud {
     this.r.paused.classList.toggle('hidden', !paused);
   }
 
-  showUseProgress(action, pct) {
-    const labels = { defuse: '拆除炸弹…', plant: '安放炸弹…', supply: '补给中…' };
-    this.r.useProgressLabel.textContent = labels[action] || '使用中…';
-    this.r.useProgressBar.style.width = Math.round(pct * 100) + '%';
+  showUseProgress(action, pct, duration) {
+    const label = action === 'plant' ? '安放炸弹' : '拆除炸弹';
+    this.use = { action, pct, duration, label, at: performance.now() };
+    this.updateUseProgress(this.use.at);
     this.r.useProgress.classList.remove('hidden');
   }
 
+  updateUseProgress(now) {
+    if (!this.use) return;
+    const { at, pct, duration, label } = this.use;
+    const elapsed = Math.max(0, now - at);
+    // Smooth only one 10 Hz interval. Never complete an action locally.
+    if (elapsed > 600) return this.hideUseProgress();
+    const fraction = Math.min(.999, pct + Math.min(100, elapsed) / (1000 * duration));
+    const tenths = Math.ceil((1 - fraction) * duration * 10);
+    if (this.use.tenths !== tenths) {
+      this.r.useProgressLabel.textContent = label + ' · ' + (tenths / 10).toFixed(1) + ' 秒';
+      this.use.tenths = tenths;
+    }
+    this.r.useProgressBar.style.transform = 'scaleX(' + fraction + ')';
+  }
+
   hideUseProgress() {
+    this.use = null;
     this.r.useProgress.classList.add('hidden');
+    this.r.useProgressBar.style.transform = 'scaleX(0)';
+    this.r.useProgressLabel.textContent = '';
   }
 
   setPing(ms) {
