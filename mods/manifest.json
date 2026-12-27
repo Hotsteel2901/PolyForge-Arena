@@ -31,7 +31,7 @@
     {
       "id": "vampire-arena",
       "name": "嗜血狂潮 Mutator",
-      "desc": "击杀回复 35 HP 并触发连杀全服播报（!vamp）",
+      "desc": "击杀共回复 35 HP（含混战基础回复）及连杀播报（!vamp）",
       "version": "1.0.0",
       "enabled": true
     },

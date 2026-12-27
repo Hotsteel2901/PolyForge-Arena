@@ -369,7 +369,7 @@ export class Hud {
       } else if (this.team === 2) {
         z.objective.textContent = '感染所有人类！';
       } else {
-        z.objective.textContent = '在时限内存活！弹药箱 / 回血箱可补给（E）';
+        z.objective.textContent = 'E 补给弹药 · 受伤 2 秒后可用回血箱';
       }
     } else if(this.mode==='koth'){
       const cap=round?.cap||0;

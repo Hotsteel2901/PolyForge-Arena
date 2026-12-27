@@ -1,5 +1,6 @@
 // Bot：A* 导航寻路 + 索敌交火 + 目标行为（安放/拆除/拾取/追逃/回血）。
 
+import { canUseHealthBox } from './player.js';
 import { TEAM } from '../shared/constants.js';
 import { distance, angLerp } from '../shared/math.js';
 import { traceWorld } from './hitscan.js';
@@ -14,12 +15,16 @@ const SKILL = [
 
 // Reserve short firing windows per zombie. Other defenders can still reposition,
 // and nobody has to ignore the last visible enemy for the entire encounter.
-function reserveBurst(room, target) {
+function reserveBurst(room, target, range) {
   const slots = target.defenderSlots ??= [];
-  const limit = target.isBot ? 3 : [2, 2, 3][room.botSkill];
+  // One firing lane against a player on normal, two on expert. A burst
+  // cannot outlive its reservation even when the shooter changes weapons.
+  const limit = target.isBot ? (range < 9 || room.finaleActive ? 2 : 1) : [1, 1, 2][room.botSkill];
+  let active = 0;
+  for (const until of slots) if (until > room.time) active++;
+  if (active >= limit) return false;
   const free = slots.findIndex(until => until <= room.time);
-  if (free < 0 && slots.length >= limit) return false;
-  slots[free < 0 ? slots.length : free] = room.time + [.7, .65, .55][room.botSkill];
+  slots[free < 0 ? slots.length : free] = room.time + (target.isBot ? .65 : [.95, .82, .7][room.botSkill]);
   return true;
 }
 
@@ -72,6 +77,12 @@ class MinHeap {
 export function createBotBrain() {
   return {
     goal: null,
+    patrol: null,
+    patrolUntil: 0,
+    postCenter: null,
+    supply: null,
+    supplyUntil: 0,
+    supplyRetry: 0,
     bombGoal: false,
     path: [],
     nextNode: null,
@@ -170,6 +181,11 @@ export function tickBot(room, bot) {
     && now>=b.target.spawnProtectUntil ? b.target : null;
 
   // 决策刷新：路径走完或目标改变时才重新规划（间隔 1.2~2.4s）
+  if (b.supply && (!b.supply.available || !canUseHealthBox(room, bot) || now >= b.supplyUntil)) {
+    b.supply = null;
+    b.supplyRetry = now + 6;
+    b.decideAt = 0;
+  }
   if (now >= b.decideAt) {
     b.decideAt = now + 1.2 + Math.random() * 1.2;
     const prevGoal = b.goal;
@@ -177,12 +193,11 @@ export function tickBot(room, bot) {
     if (room.mode === 'defusal') {
       const bombPlanted = room.core?.bombPlanted && room.bomb?.pos;
       const needPickup = bot.team === TEAM.T && !bot.bombCarrier && room.bomb && !room.bomb.planted && room.bomb.pos;
-      if (bot.team === TEAM.CT && bombPlanted) {
-        b.goal = { x: room.bomb.pos.x, z: room.bomb.pos.z, y: room.bomb.pos.y ?? 0 };
-        b.bombGoal = true;
-      } else if (needPickup) {
-        // 持弹者死亡掉弹后，T 机器人必须始终优先去捡（覆盖已粘滞的点位目标）
-        b.goal = { x: room.bomb.pos.x, z: room.bomb.pos.z, y: room.bomb.pos.y ?? 0 };
+      if ((bot.team === TEAM.CT && bombPlanted) || needPickup) {
+        // One runner handles the device. Nearby teammates secure different angles.
+        const pos = room.bomb.pos;
+        const runner = bombRunner(room, bot);
+        b.goal = runner === bot ? pos : patrolGoal(room, bot, pos, 5);
         b.bombGoal = true;
       } else if (!b.goal || b.bombGoal) {
         // 点位目标永久粘滞：到位后驻守，不重新随机换点
@@ -192,7 +207,7 @@ export function tickBot(room, bot) {
     } else {
       b.goal = chooseGoal(room, bot);
     }
-    const goalChanged = !prevGoal || prevGoal.x !== b.goal.x || prevGoal.z !== b.goal.z;
+    const goalChanged = !prevGoal || prevGoal.x !== b.goal.x || prevGoal.z !== b.goal.z || prevGoal.y !== b.goal.y;
     if (goalChanged || b.path.length === 0) {
       b.path = planPath(room.map, bot, b.goal);
       if (b.path.length === 0 && b.goal) {
@@ -241,7 +256,7 @@ export function tickBot(room, bot) {
 function findEnemy(room, bot) {
   const targetCount = new Map();
   for (const p of room.players.values()) {
-    if (p === bot || !p.isBot) continue;
+    if (p === bot || !p.isBot || !p.alive) continue;
     const t = p.botBrain && p.botBrain.target;
     if (t && t.id) targetCount.set(t.id, (targetCount.get(t.id) || 0) + 1);
   }
@@ -270,7 +285,7 @@ function findEnemy(room, bot) {
     const dot=-(p.pos.x-bot.pos.x)*Math.sin(bot.yaw)-(p.pos.z-bot.pos.z)*Math.cos(bot.yaw);
     if(d>45 || (d>3 && dot<d*(bot.isZombie?-.2:.24)) || !hasLOS(room,bot,p)) continue;
     const count = targetCount.get(p.id) || 0;
-    if (count >= (p.isZombie ? 2 : 3)) {
+    if (count >= (p.isZombie || bot.isZombie ? 2 : 3) && d > 3) {
       // 已被 3 个 bot 瞄准的目标：仅作为兜底（没有空闲目标时才选它）
       if (d < bestOverD) {
         bestOverD = d;
@@ -299,7 +314,11 @@ function hasLOS(room, from, to) {
 
 function chooseGoal(room, bot) {
   const brain=bot.botBrain;
-  if(room.mode==='koth') return room.map.hill.pos;
+  if (room.mode === 'koth') {
+    const hill = room.map.hill;
+    // Spread defenders around the capture zone, keeping every post in scoring range.
+    return patrolGoal(room, bot, hill.pos, Math.max(4.5, hill.radius || 6) - .6);
+  }
   if (room.mode === 'defusal') {
     if (bot.team === TEAM.T) {
       if (bot.bombCarrier) {
@@ -311,7 +330,9 @@ function chooseGoal(room, bot) {
         return { x: site.pos.x, z: site.pos.z, y: site.pos.y ?? 0, site };
       }
       const carrier=room.players.get(room.bomb?.carrierId);
-      if(carrier?.botBrain?.siteChoice && room.botSkill) return carrier.botBrain.siteChoice.pos;
+      if (carrier?.botBrain?.siteChoice && room.botSkill) {
+        return patrolGoal(room, bot, carrier.botBrain.siteChoice.pos, 5);
+      }
       const site = room.map.sites[Math.random() < 0.5 ? 0 : 1];
       return { x: site.pos.x, z: site.pos.z, y: site.pos.y ?? 0, site };
     }
@@ -321,32 +342,67 @@ function chooseGoal(room, bot) {
     const site = room.map.sites[Math.random() < 0.5 ? 0 : 1];
     return { x: site.pos.x, z: site.pos.z, y: site.pos.y ?? 0, site };
   }
-  if (!bot.isZombie && bot.hp < bot.maxHp * 0.5) {
-    // 人类血量过低：优先去最近的可用回血箱
-    const avail = (room.healthBoxes || []).filter((b) => b.available);
-    if (avail.length) {
-      let best = avail[0];
-      let bestD = Infinity;
-      for (const b of avail) {
-        const d = distance(bot.pos, { x: b.pos.x, y: 0, z: b.pos.z });
-        if (d < bestD) {
-          bestD = d;
-          best = b;
-        }
-      }
-      return { x: best.pos.x, z: best.pos.z, y: best.pos.y ?? 0 };
+  if (brain.supply) return brain.supply.pos;
+  if (canUseHealthBox(room, bot) && room.time >= brain.supplyRetry) {
+    let best = 24;
+    for (const box of room.healthBoxes) {
+      const d = navDist(bot.pos, box.pos);
+      if (!box.available || d >= best) continue;
+      // Never queue at a station or race a nearby player for the pickup.
+      if ([...room.players.values()].some(p => p !== bot && p.alive &&
+          (navDist(p.pos, box.pos) < 3 || p.botBrain?.supply === box))) continue;
+      brain.supply = box;
+      best = d;
+    }
+    if (brain.supply) {
+      brain.supplyUntil = room.time + 8;
+      return brain.supply.pos;
     }
   }
-  if(room.mode==='zombie' && !bot.isZombie && room.botSkill && room.healthBoxes.length) {
-    // Defenders rotate in two squads between resupply stations.
-    const stations=room.healthBoxes.filter(b=>b.available);
-    const index=(Math.floor(room.time/55)+Number(bot.id.slice(1))%2)%stations.length;
-    if(stations.length) return stations[index].pos;
+  if (brain.memory?.until > room.time) return brain.memory;
+  return patrolGoal(room, bot);
+}
+
+// Keep a destination long enough to complete the route. Score a bounded sample
+// of the nav graph, using only friendly positions and intentions.
+function patrolGoal(room, bot, center, radius) {
+  const b = bot.botBrain;
+  if (b.patrol && b.postCenter === center && b.patrolUntil > room.time && (center || navDist(bot.pos, b.patrol) > 1.5)) {
+    return b.patrol;
   }
-  if(brain.memory?.until>room.time) return brain.memory;
-  const nav=room.map.nav;
-  const patrol=nav[Math.floor(Math.random()*nav.length)];
-  return Math.random()<.42 ? room.map.hill.pos : patrol;
+  const nav = room.map.nav;
+  const friends = room.modeCfg.teamBased ? [...room.players.values()].filter(p =>
+    p !== bot && p.alive && p.team === bot.team) : [];
+  // Survivors can support a moving partner without all following the same leader.
+  const escort = room.mode === 'zombie' && !bot.isZombie && !center;
+  let best = -Infinity;
+  let goal = center || bot.pos;
+  const start = Math.floor(Math.random() * nav.length);
+  for (let i = 0; i < (center ? nav.length : 12); i++) {
+    const n = nav[center ? (start + i) % nav.length : Math.floor(Math.random() * nav.length)];
+    if (!n?.links.length) continue;
+    if (center && room.mode === 'defusal' && navDist(n, center) < 2.5) continue;
+    if (center && (Math.abs(n.y - center.y) >= .8 || navDist(n, center) > radius)) continue;
+    const d = navDist(n, bot.pos);
+    let score = center ? 0 : -Math.abs(d - 14) * .25;
+    for (const box of room.healthBoxes) if (navDist(n, box.pos) < 5) score -= 9;
+    let closest = Infinity;
+    for (const p of friends) {
+      const gap = navDist(n, p.botBrain?.goal || p.pos);
+      closest = Math.min(closest, gap);
+      score -= Math.max(0, (center ? 3 : 6) - gap);
+    }
+    if (escort && closest < Infinity) score -= Math.abs(closest - 6) * .65;
+    if (score > best) {
+      best = score;
+      goal = n;
+      if (center && score === 0) break;
+    }
+  }
+  b.postCenter = center;
+  b.patrol = goal;
+  b.patrolUntil = room.time + 6 + Math.random() * 3;
+  return goal;
 }
 
 function navDist(a, b) {
@@ -450,7 +506,7 @@ function engage(room, bot, enemy, distEnemy) {
 
   if (bot.isZombie) {
     // 丧尸 Bot 追击时使用 F 加速技能（20s 冷却，4~18m 拉近距离用，随机错峰触发）
-    if (distEnemy > 4 && distEnemy < 18 && room.time >= (bot.skillReadyAt || 0) && Math.random() < [.006,.014,.032][room.botSkill]) {
+    if (distEnemy > 7 && distEnemy < 18 && room.time >= (bot.skillReadyAt || 0) && Math.random() < [.004,.009,.018][room.botSkill]) {
       bot.edge.skill = 1;
     }
     // 面向敌人追击，但带与人类 Bot 一致的瞄准误差：
@@ -470,7 +526,7 @@ function engage(room, bot, enemy, distEnemy) {
     if (distEnemy < 2.4) {
       // 挥爪有节奏：不再持续按住，给人类反击与拉开距离的窗口
       bot.input.fire = now >= (b.attackAt || 0) ? 1 : 0;
-      if(bot.input.fire) b.attackAt = now + (1.05 + Math.random() * .24) * skill.cadence;
+      if(bot.input.fire) b.attackAt = now + (1.4 + Math.random() * .28) * skill.cadence;
       bot.input.mv = [1, 0, 0, 0];
     } else {
       moveToward(room, bot, enemy.pos);
@@ -478,16 +534,16 @@ function engage(room, bot, enemy, distEnemy) {
     return;
   }
 
-  // 切枪：优先主武器，主武器换弹/空仓时切手枪补火，换弹完成后切回
+  // 远距离保留换弹进度。近距离用手枪应急，脱离后切回主武器换弹。
   const primary = bot.weapons.get(2);
   const pistol = bot.weapons.get(1);
   let wantSlot = bot.activeSlot;
   if (primary) {
     const primReady = primary.state === 'ready' && primary.ammo > 0;
     const pistolReady = pistol && pistol.state === 'ready' && pistol.ammo > 0;
-    if (wantSlot === 2 && !primReady && pistolReady) wantSlot = 1;
+    if (wantSlot === 2 && !primReady && pistolReady && (!primary.reserve || distEnemy < 5)) wantSlot = 1;
     else if (wantSlot === 1 && primReady) wantSlot = 2;
-    else if (wantSlot === 1 && !pistolReady) wantSlot = 2;
+    else if (wantSlot === 1 && (!pistolReady || distEnemy > 9) && primary.reserve) wantSlot = 2;
   } else if (pistol && wantSlot !== 1) {
     wantSlot = 1;
   }
@@ -528,10 +584,10 @@ function engage(room, bot, enemy, distEnemy) {
     const defend = zombieMode && enemy.isZombie && !adef.melee;
     const pressured = defend && !enemy.isBot;
     if (!b.roundsLeft || now >= b.burstUntil) {
-      if (defend && !reserveBurst(room, enemy)) {
+      if (defend && !reserveBurst(room, enemy, distEnemy)) {
         b.attackAt = now + .09 + Math.random() * .13;
       } else {
-        b.roundsLeft = adef.auto ? (pressured ? [3, 3, 4][room.botSkill] : defend ? 7 : skill.burst) : 1;
+        b.roundsLeft = adef.auto ? (pressured ? [3, 3, 4][room.botSkill] : defend ? 6 : skill.burst) : 1;
         b.burstUntil = now + .58;
       }
     }
@@ -540,7 +596,7 @@ function engage(room, bot, enemy, distEnemy) {
       b.roundsLeft--;
       if (adef.melee) b.attackAt = now + .06;
       else if (!adef.auto) b.attackAt = now + Math.max(.24, 84 / adef.fireRate + .08) * skill.cadence;
-      else if (!b.roundsLeft) b.attackAt = now + skill.recovery + Math.random() * .14 + (pressured ? .24 : defend ? -.15 : 0);
+      else if (!b.roundsLeft) b.attackAt = now + skill.recovery + Math.random() * .14 + (pressured ? .36 : defend ? -.08 : 0);
     }
   }
 
@@ -553,6 +609,11 @@ function engage(room, bot, enemy, distEnemy) {
   if(adef?.melee){bot.input.mv[0]=distEnemy>1.25?1:0;bot.input.s=1;return}
   if(adef?.id==='longshot' || (room.botSkill && distEnemy>14)) bot.input.ads=1;
   if(room.mode==='sniper' && bot.grounded && Math.random()<.024) bot.input.j=1;
+  // Backpedal directly when a bot infected closes in. Strafe if blocked.
+  if (zombieMode && enemy.isBot && distEnemy < 7 && b.stuckFor < .3) {
+    bot.input.mv[1] = 1;
+    return;
+  }
   if (distEnemy < (zombieMode?8:4)) bot.input.mv[1] = 1;
   else if (distEnemy > (zombieMode?16:8)) bot.input.mv[0] = 1;
   bot.input.mv[b.strafeDir > 0 ? 3 : 2] = 1;
@@ -573,13 +634,29 @@ function moveToward(room, bot, target) {
   bot.yaw = Math.atan2(-dx, -dz);
 }
 
+function bombRunner(room, bot) {
+  let runner = bot;
+  let best = Infinity;
+  for (const p of room.players.values()) {
+    if (!p.alive || p.team !== bot.team) continue;
+    if (p.useTarget === 'defuse' && p.useProgress > 0) return p;
+    if (!p.isBot) continue;
+    const d = navDist(p.pos, room.bomb.pos);
+    if (d < best) {
+      runner = p;
+      best = d;
+    }
+  }
+  return runner;
+}
+
 function handleObjective(room, bot) {
   const input = bot.input;
   if (room.mode === 'defusal') {
     // 拾取：T 机器人靠近实体炸弹按 E
     if (bot.team === TEAM.T && !bot.bombCarrier && room.bomb && !room.bomb.carried && !room.bomb.planted && room.bomb.pos) {
       const d = Math.hypot(bot.pos.x - room.bomb.pos.x, bot.pos.z - room.bomb.pos.z);
-      if (d < 2.4 && Math.abs(bot.pos.y-room.bomb.pos.y)<1.1) {
+      if (d < 2.4 && Math.abs(bot.pos.y-room.bomb.pos.y)<1.1 && bombRunner(room, bot) === bot) {
         input.u = 1;
         input.mv = [0, 0, 0, 0];
       }
@@ -596,7 +673,7 @@ function handleObjective(room, bot) {
     }
     if (bot.team === TEAM.CT && room.core?.bombPlanted && room.bomb?.pos) {
       const d = Math.hypot(bot.pos.x - room.bomb.pos.x, bot.pos.z - room.bomb.pos.z);
-      if (d < 2.4 && Math.abs(bot.pos.y-room.bomb.pos.y)<1.1) {
+      if (d < 2.4 && Math.abs(bot.pos.y-room.bomb.pos.y)<1.1 && bombRunner(room, bot) === bot) {
         input.u = 1;
         input.mv = [0, 0, 0, 0];
       }
@@ -604,13 +681,13 @@ function handleObjective(room, bot) {
   } else if (!bot.isZombie) {
     // 弹药不足 → 用弹药箱
     const w = bot.weapons.get(2) || bot.weapons.get(bot.activeSlot);
-    if (w && w.ammo < w.def.magSize * 0.4) {
-      const box = room.ammoBoxes.find((b) => b.available && Math.hypot(b.pos.x - bot.pos.x, b.pos.z - bot.pos.z) < 2);
+    if (w && w.reserve < w.def.reserve * 0.35) {
+      const box = room.ammoBoxes.find((b) => b.available && Math.abs(b.pos.y - bot.pos.y) < 1 && Math.hypot(b.pos.x - bot.pos.x, b.pos.z - bot.pos.z) < 2);
       if (box) input.u = 1;
     }
     // 血量过低 → 用回血箱
-    if (bot.hp < bot.maxHp * 0.6) {
-      const hb = room.healthBoxes.find((b) => b.available && Math.hypot(b.pos.x - bot.pos.x, b.pos.z - bot.pos.z) < 2);
+    if (canUseHealthBox(room, bot)) {
+      const hb = room.healthBoxes.find((b) => b.available && Math.abs(b.pos.y - bot.pos.y) < 1 && Math.hypot(b.pos.x - bot.pos.x, b.pos.z - bot.pos.z) < 2);
       if (hb) input.u = 1;
     }
   }
