@@ -10,7 +10,9 @@ export default {
       if (!active || !killer || killer === victim) return;
       const maxHp = killer.maxHp || 100;
       if (killer.alive && killer.hp < maxHp) {
-        killer.hp = Math.min(maxHp, killer.hp + 35);
+        // FFA already awards 25 HP. Keep the combined heal at 35.
+        const bonus = ctx.mode === 'ffa' ? 10 : 35;
+        killer.hp = Math.min(maxHp, killer.hp + bonus);
       }
       killer.vampStreak = (killer.vampStreak || 0) + 1;
       if (killer.vampStreak === 3) ctx.say(`🔥 ${killer.name} 进入嗜血三连杀！`);

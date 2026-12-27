@@ -6,7 +6,7 @@ import { BUILTIN_WEAPONS, WeaponRuntime, shouldFire } from '../shared/weapons.js
 import { PRICES, START_MONEY, MONEY_CAP, WIN_REWARD, LOSS_REWARD, PLANT_REWARD, DEFUSE_REWARD, costOf, ZOMBIE_START_MONEY, weaponPrice } from '../shared/economy.js';
 import { MAPS } from '../shared/maps/index.js';
 import { movePlayer } from '../shared/physics.js';
-import { createPlayer, spawnPlayer, damagePlayer, killPlayer, respawnZombie, giveLoadout, eyeHeight } from './player.js';
+import { createPlayer, spawnPlayer, damagePlayer, killPlayer, respawnZombie, giveLoadout, eyeHeight, canUseHealthBox } from './player.js';
 import { performShot, traceWorld } from './hitscan.js';
 import { tickBot, createBotBrain } from './bots.js';
 import { loadServerMods } from './mods.js';
@@ -1118,11 +1118,12 @@ export class Room {
         }
       }
       // 回血箱：人类接近按住 E 回复生命（进度条给一次满格反馈）
-      if (p.hp < p.maxHp) {
+      if (canUseHealthBox(this, p)) {
         const hb = this.healthBoxes.find((b) => b.available && Math.abs(p.pos.y-b.pos.y)<1 && Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) < 2);
         if (hb) {
           const before = p.hp;
           p.hp = Math.min(p.maxHp, p.hp + HEALTH_BOX_HEAL);
+          p.healReadyAt = this.time + 24;
           hb.available = false;
           hb.respawnAt = this.time + hb.respawn;
           this.sendTo(p.id, { type: 'health_refill', hp: Math.ceil(p.hp) });

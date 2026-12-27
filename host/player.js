@@ -147,6 +147,7 @@ export function spawnPlayer(room, p, team, spawn, opts = {}) {
     giveLoadout(p, room.mode, team, room.weapons);
   }
   p.lastHitAt = -99;
+  p.healReadyAt = 0;
   p.respawnAt = 0;
   p.useProgress = 0;
   p.useTarget = null;
@@ -178,6 +179,15 @@ export function spawnPlayer(room, p, team, spawn, opts = {}) {
       p.damageMult = FINALE.HUNTER_DAMAGE;
     }
   }
+}
+
+// Keep path selection and the authority's E interaction on the same cooldown,
+// including when a low-ammo bot tries to resupply near a health box.
+export function canUseHealthBox(room, p) {
+  if (!p.alive || p.isZombie || p.hp >= p.maxHp) return false;
+  if (!p.isBot) return room.mode !== 'zombie' || room.time - p.lastHitAt >= 2;
+  return p.hp <= p.maxHp * .45 && room.time - p.lastHitAt >= 3 &&
+    room.time >= (p.healReadyAt ?? 0);
 }
 
 export function damagePlayer(room, shooter, victim, amount, info = {}) {
