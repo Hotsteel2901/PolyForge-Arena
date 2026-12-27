@@ -10,12 +10,13 @@ export default {
     ctx.log('rules before', JSON.stringify(ctx.rules));
 
     // 开局即生效的规则
-    ctx.setRule('gravity', 0.55);
+    ctx.command('lowgrav', () => ctx.setRule('gravity', 0.55));
     ctx.setRule('damageMult', 1.15);
-    ctx.say('规则包已启用：低重力 0.55× · 伤害 115%');
+    ctx.say('规则包已启用：伤害 115% · !lowgrav 开启低重力 · !grav reset 恢复模式重力');
 
     // 聊天命令：!grav 0.8 / !ff on|off / !rule
     ctx.command('grav', (p, args) => {
+      if (args[0] === 'reset') return ctx.setRule('gravity', null);
       const v = Number(args[0]);
       if (!Number.isFinite(v) || v < 0.1 || v > 3) {
         ctx.tell(p.id, '用法：!grav 0.1 ~ 3');
