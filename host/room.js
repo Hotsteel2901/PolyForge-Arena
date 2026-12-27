@@ -991,9 +991,10 @@ export class Room {
         }
       } else if (w.canFire(now)) {
         w.fire(now);
-        performShot(this, p, def, { rewindTime: p.inputAt ?? this.time });
+        const rays = this.connections.size ? [] : undefined;
+        performShot(this, p, def, { rewindTime: p.inputAt ?? this.time, rays });
         this.sendTo(p.id, { type: 'shot', weapon: def.id, ammo: w.ammo, reserve: w.reserve });
-        this.broadcastShotFx(p, def);
+        this.broadcastShotFx(p, def, rays);
       }
     }
     // 换弹是"按一次"的边沿动作：处理完立刻清掉，
@@ -1001,16 +1002,16 @@ export class Room {
     p.input.r = 0;
   }
 
-  // 广播开火表现（给除射手外的所有客户端）：弹道起点 + 方向 + 武器音效类型。
+  // 广播开火表现（包括射手，复用实际判定落点）：弹道起点 + 方向 + 武器音效类型。
   // 之前只有射手自己收得到 shot 事件，别人开火既没有声音也没有曳光弹，
   // 等于"敌人枪声完全静音"，是 FPS 里最致命的听觉信息缺失。
-  broadcastShotFx(p, def) {
+  broadcastShotFx(p, def, rays) {
     p.shotSound = {...p.pos, at:this.time};
     if (def.melee || def.projectile) return;
     const dir = directionFromAngles(p.yaw, p.pitch);
     const oy = eyeHeight(p);
     this.broadcast({
-      type: 'shot_fx',
+      type: 'shot_fx', rays,
       id: p.id,
       w: def.id,
       s: def.sound || 'rifle',

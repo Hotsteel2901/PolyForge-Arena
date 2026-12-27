@@ -9,6 +9,7 @@ export class Effects {
     this.items = [];
     this.maxItems = 420;
     this.muzzleTimer = null;
+    this.anchorPoint = new THREE.Vector3();
     this._flashTex = null;
     this.muzzleLight = new THREE.PointLight(0xffb45e, 0, 9, 2);
     this.scene.add(this.muzzleLight);
@@ -36,6 +37,8 @@ export class Effects {
     }
     const item = {
       mesh,
+      anchor: opts.anchor,
+      fresh: !!opts.anchor,
       life,
       maxLife: life,
       vel: opts.vel || null,
@@ -53,11 +56,27 @@ export class Effects {
   update(dt) {
     for (let i = this.items.length - 1; i >= 0; i--) {
       const it = this.items[i];
-      it.life -= dt;
+      if (it.fresh) it.fresh = false;
+      else it.life -= dt;
       if (it.life <= 0) {
         this.release(it);
         this.items.splice(i, 1);
         continue;
+      }
+      if (it.anchor) {
+        // The near endpoint follows the animated barrel, the world impact stays fixed.
+        it.mesh.visible = !!it.anchor.parent?.visible;
+        if (it.mesh.visible) {
+          const pos = it.anchor.getWorldPosition(this.anchorPoint);
+          if (it.mesh.isSprite) {
+            it.mesh.position.copy(pos);
+            this.muzzleLight.position.copy(pos);
+          } else {
+            const vertices = it.mesh.geometry.attributes.position;
+            vertices.setXYZ(0, pos.x, pos.y, pos.z);
+            vertices.needsUpdate = true;
+          }
+        }
       }
       if (it.vel) {
         it.mesh.position.x += it.vel.x * dt;
@@ -80,7 +99,7 @@ export class Effects {
     const sprite = this._flashSprite();
     sprite.position.copy(anchor.getWorldPosition(new THREE.Vector3()));
     sprite.scale.set(0.28, 0.28, 1);
-    this._add(sprite, 0.06, { fade: true, userData: { opacity: 0.9 } });
+    this._add(sprite, 0.06, { anchor, fade: true, userData: { opacity: 0.9 } });
     this.muzzleLight.position.copy(sprite.position);
     this.muzzleLight.intensity = 14;
     clearTimeout(this.muzzleTimer);
@@ -205,7 +224,16 @@ export class Effects {
     });
   }
 
-  tracer(from, to, color = 0xa8d8ff) {
+  localTracer(anchor, to) {
+    const from = anchor.getWorldPosition(new THREE.Vector3());
+    const end = new THREE.Vector3(to.x, to.y, to.z);
+    const forward = this.camera.getWorldDirection(new THREE.Vector3());
+    // At point-blank range the muzzle may extend through the hit surface.
+    if (end.sub(from).dot(forward) <= 0) return;
+    this.tracer(from, to, 0xffdfa2, anchor);
+  }
+
+  tracer(from, to, color = 0xa8d8ff, anchor = null) {
     const geo = new THREE.BufferGeometry().setFromPoints([
       new THREE.Vector3(from.x, from.y, from.z),
       new THREE.Vector3(to.x, to.y, to.z),
@@ -217,7 +245,8 @@ export class Effects {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     }));
-    this._add(line, 0.07, { fade: true, userData: { opacity: 0.85 } });
+    if (anchor) line.frustumCulled = false;
+    this._add(line, 0.07, { anchor, fade: true, userData: { opacity: 0.85 } });
   }
 
   // 近战挥砍轨迹：一段短促的弧形划痕（匕首偏白、尸爪偏绿），取代直线弹道。
