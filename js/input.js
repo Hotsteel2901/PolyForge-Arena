@@ -119,7 +119,7 @@ export class Input {
     if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && this.sprintMode === 'toggle' && !e.repeat) {
       this.sprintToggle = !this.sprintToggle;
     }
-    if (e.code === 'Space') this.jumpQueued = true;
+    if (e.code === 'Space' && !e.repeat) this.jumpQueued = true;
     if (e.code.startsWith('Digit')) {
       const n = Number(e.code.slice(5));
       if (n >= 1 && n <= 4) {

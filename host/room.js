@@ -31,7 +31,7 @@ export class Room {
     this.modeCfg = modeCfg(mode);
     // 规则表：Mod 可改写（重力倍率、友伤、复活时间…），默认值来自模式定义
     this.rules = {
-      gravity: 1,
+      gravity: this.modeCfg.gravityMult ?? 1,
       friendlyFire: false,
       respawnDelay: this.modeCfg.respawnDelay ?? 3,
       damageMult: 1,
@@ -162,6 +162,10 @@ export class Room {
   // 规则热更新：改完立即广播，客户端本地预测与服务端保持同一套参数
   setRule(key, value) {
     if (!key) return;
+    if (key === 'gravity') {
+      value ??= this.modeCfg.gravityMult ?? 1;
+      if (!Number.isFinite(value) || value <= 0) return;
+    }
     if (value === undefined || value === null) delete this.rules[key];
     else this.rules[key] = value;
     this.broadcast({ type: 'rules', rules: { ...this.rules } });
@@ -421,7 +425,6 @@ export class Room {
       p.boughtItems = [];
       p.bombCarrier = false;
     }
-    if (cfg.gravityMult) this.setRule('gravity', cfg.gravityMult);
     this.spawnAll();
     if (cfg.forcedPrimary) {
       for (const p of all) this._applyForcedLoadout(p, cfg.forcedPrimary);
@@ -775,6 +778,7 @@ export class Room {
       }
       this.processInput(p);
       movePlayer(p, p.input, dt, this.map.colliders, { gravity: this.rules.gravity });
+      p.input.j = 0;
       if (p.history) {
         p.history.push(this.time, {
           pos: { ...p.pos },
@@ -902,7 +906,6 @@ export class Room {
   processInput(p) {
     const inp = p.input;
     // 服务器信任 Bot 输入，人类输入已在 index 校验
-    p.crouch = inp.c ? 1 : 0;
     const slotBefore = p.activeSlot;
     // 边沿动作从累加器消费（人类输入可能被后续帧覆盖，tick 前不能只看最新状态）
     const edge = p.edge;
@@ -1372,6 +1375,7 @@ export class Room {
         slamming:p.slam?1:undefined,
         reload:w?.state==='reloading'?Math.max(0,w.reloadEnd-this.time):undefined,
         air:p.grounded?undefined:1,
+        vy: p.grounded ? undefined : +p.vel.y.toFixed(2),
         ft: p.isCrystalHunter ? 1 : p.isZombieKing ? 2 : p.isZombieServant ? 3 : 0,
         x: +p.pos.x.toFixed(2),
         y: +p.pos.y.toFixed(2),

@@ -1206,6 +1206,7 @@ function handleState(msg) {
 function applySelfState(e) {
   const s = state.self;
   if(!e.al) s.reloadAnim=null;
+  const spawning = !s.alive && !!e.al;
   s.alive = !!e.al;
   s.isZombie = !!e.zb;
   s.skillCd = e.sk ?? 0;
@@ -1234,14 +1235,18 @@ function applySelfState(e) {
   const dy = e.y - s.pos.y;
   const dz = e.z - s.pos.z;
   const d = Math.hypot(dx, dy, dz);
-  if (d > 2.8) {
+  if (spawning || d > 2.8) {
     // 严重偏差（出生、传送、被撞飞）：立即对齐
     s.pos = { x: e.x, y: e.y, z: e.z };
-    s.vel = { x: 0, y: 0, z: 0 };
+    s.crouch = !!e.cr;
+    s.grounded = !e.air;
+    s.vel = { x: 0, y: e.vy ?? 0, z: 0 };
     s.correction = { x: 0, y: 0, z: 0 };
   } else if (d > 0.001) {
     // 平滑校正量：随快照更新，由 updateSelf 按帧率无关的方式逐步清零
-    s.correction = { x: dx, y: dy, z: dz };
+    // 双端都落地但站在不同高度时，同步平台。延迟到达的空中快照不能把脚拉离地面。
+    if (s.grounded && !e.air && Math.abs(dy) > 0.01) s.pos.y = e.y;
+    s.correction = { x: dx, y: s.grounded ? 0 : dy, z: dz };
   }
   window.__posErr = +d.toFixed(3);
   s.ammo = e.am ?? 0;
@@ -1391,7 +1396,6 @@ function updateSelf(dt, now) {
   // frame.swd 不在此处处理：滚轮与触控切枪都已由 localCycleWeapon 设置
   // （它只把方向交给房主，本地不做乐观切换）。若这里再循环一次，
   // 一次点击会切两把。房主的 switch 回执会更新 selfWeaponId。
-  s.crouch = !!frame.c;
   s.yaw = frame.yaw;
   s.pitch = frame.pitch;
   const def = weaponDef(state.selfWeaponId) || BUILTIN_WEAPONS.k9;
@@ -1407,13 +1411,13 @@ function updateSelf(dt, now) {
   if (corr && (corr.x || corr.y || corr.z)) {
     const k = 1 - Math.exp(-Math.min(dt, 0.05) * 8);
     const cx = corr.x * k;
-    const cy = corr.y * k;
+    const cy = s.grounded ? 0 : corr.y * k;
     const cz = corr.z * k;
     s.pos.x += cx;
     s.pos.y += cy;
     s.pos.z += cz;
     corr.x -= cx;
-    corr.y -= cy;
+    corr.y = s.grounded ? 0 : corr.y - cy;
     corr.z -= cz;
     if (Math.abs(corr.x) < 0.0005) corr.x = 0;
     if (Math.abs(corr.y) < 0.0005) corr.y = 0;
@@ -1988,7 +1992,7 @@ function loop(now) {
     sfx.land();
     effects.impact({ x: state.self.pos.x, y: state.self.pos.y + 0.06, z: state.self.pos.z }, 'dust');
   }
-  if (state.wasGrounded === true && !state.self.grounded) sfx.jump();
+  if (state.wasGrounded === true && !state.self.grounded && state.self.vel.y > 0) sfx.jump();
   state.wasGrounded = state.self.grounded;
   if (now - state.lastPingAt > 2000) {
     state.lastPingAt = now;
